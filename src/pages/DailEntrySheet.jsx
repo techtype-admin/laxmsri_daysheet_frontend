@@ -144,7 +144,6 @@ const toNum = (val) => {
   return Number.isFinite(parsed) ? parsed : 0;
 };
 
-// staffBalance = openingBalance + inGrandTotal - outGrandTotal
 const computeStaffBalance = (openingBal, inTotal, outTotal) =>
   toNum(openingBal) + toNum(inTotal) - toNum(outTotal);
 
@@ -256,6 +255,102 @@ const computeAvailableCash = (nextForm) => {
     cashOutTotal -
     expenseTotal
   );
+};
+
+const computeClosingBalanceValue = (openingBal, nextForm) =>
+  toNum(openingBal) +
+  toNum(nextForm.cashPaymentsIn.cash) +
+  toNum(nextForm.wholeSaleSales.cash) +
+  toNum(nextForm.retailSales.cash) -
+  (toNum(nextForm.cashPaymentsOut.cash) +
+    toNum(nextForm.cashPaymentsOut.making) +
+    toNum(nextForm.cashPaymentsOut.cashPurchase) +
+    toNum(nextForm.cashDeposit?.cash) +
+    toNum(nextForm.expense.generalExp) +
+    toNum(nextForm.expense.parcelExp) +
+    toNum(nextForm.rent?.cash) +
+    toNum(nextForm.expense.employeeExp) +
+    toNum(nextForm.expense.otherExp));
+
+const getSheetClosingBalance = (sheet) => {
+  if (!sheet) return 0;
+  if (sheet.closingBalance !== undefined && sheet.closingBalance !== null) {
+    return toNum(sheet.closingBalance);
+  }
+  const openVal = toNum(sheet.openingBalance);
+  const cashIn = toNum(sheet?.cashPaymentsIn?.cash?.total);
+  const wsCash = toNum(sheet?.wholeSaleSales?.cash?.total);
+  const rtCash = toNum(sheet?.retailSales?.cash?.total);
+  const outCash =
+    toNum(sheet?.cashPaymentsOut?.cash?.total) +
+    toNum(sheet?.cashPaymentsOut?.making?.total) +
+    toNum(sheet?.cashPaymentsOut?.cashPurchase?.total) +
+    toNum(sheet?.cashDeposit?.cash?.total) +
+    toNum(sheet?.expense?.generalExp?.total) +
+    toNum(sheet?.expense?.parcelExp?.total) +
+    toNum(sheet?.rent?.cash?.total) +
+    toNum(sheet?.expense?.employeeExp?.total) +
+    toNum(sheet?.expense?.otherExp?.total);
+  return openVal + cashIn + wsCash + rtCash - outCash;
+};
+
+const resolveOpeningFromSheets = (sheets = [], targetDateStr = "") => {
+  const prevSheets = [...(Array.isArray(sheets) ? sheets : [])]
+    .filter((item) => {
+      const d = normalizeSheetDate(item);
+      return d && (!targetDateStr || d < targetDateStr);
+    })
+    .sort((a, b) => normalizeSheetDate(b).localeCompare(normalizeSheetDate(a)));
+
+  if (prevSheets.length === 0) return null;
+  return getSheetClosingBalance(prevSheets[0]);
+};
+
+const propagateCarryForwardClosing = (sheets = [], changedDateStr, newClosing) => {
+  const sorted = [...(Array.isArray(sheets) ? sheets : [])].sort((a, b) =>
+    normalizeSheetDate(a).localeCompare(normalizeSheetDate(b))
+  );
+
+  let runningPrevClosing = null;
+  return sorted.map((sheet) => {
+    const d = normalizeSheetDate(sheet);
+    if (!d) return sheet;
+
+    if (d === changedDateStr) {
+      const updated = {
+        ...sheet,
+        closingBalance: toNum(newClosing),
+      };
+      runningPrevClosing = toNum(newClosing);
+      return updated;
+    }
+
+    if (runningPrevClosing !== null && d > changedDateStr) {
+      const nextOpen = runningPrevClosing;
+      const cashIn = toNum(sheet?.cashPaymentsIn?.cash?.total);
+      const wsCash = toNum(sheet?.wholeSaleSales?.cash?.total);
+      const rtCash = toNum(sheet?.retailSales?.cash?.total);
+      const outCash =
+        toNum(sheet?.cashPaymentsOut?.cash?.total) +
+        toNum(sheet?.cashPaymentsOut?.making?.total) +
+        toNum(sheet?.cashPaymentsOut?.cashPurchase?.total) +
+        toNum(sheet?.cashDeposit?.cash?.total) +
+        toNum(sheet?.expense?.generalExp?.total) +
+        toNum(sheet?.expense?.parcelExp?.total) +
+        toNum(sheet?.rent?.cash?.total) +
+        toNum(sheet?.expense?.employeeExp?.total) +
+        toNum(sheet?.expense?.otherExp?.total);
+      const nextClose = nextOpen + cashIn + wsCash + rtCash - outCash;
+      runningPrevClosing = nextClose;
+      return {
+        ...sheet,
+        openingBalance: nextOpen,
+        closingBalance: nextClose,
+      };
+    }
+
+    return sheet;
+  });
 };
 
 const buildAmountWithEntries = (val, entries = []) => ({
@@ -401,10 +496,7 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
   const onlinePaymentsTotal = STAFF_KEYS.reduce((sum, key) => {
     const s = staffPaymentsMap[key];
     if (!s) return sum;
-    return (
-      sum +
-      getStaffTotalsFromRecord(s, s.openingBalance).staffBalance
-    );
+    return sum + getStaffTotalsFromRecord(s, s.openingBalance).staffBalance;
   }, 0);
 
   const availableCashValue =
@@ -415,77 +507,74 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
   const grandTotal = availableCashValue + onlinePaymentsTotal;
 
   const targetDate = form.selectedDate || getTodayLocalDate();
-  const sortedPrevSheets = [...sheetsList]
-    .filter((item) => {
-      const d = normalizeSheetDate(item);
-      return d && d < targetDate;
-    })
-    .sort((a, b) => normalizeSheetDate(b).localeCompare(normalizeSheetDate(a)));
-
-  const fallbackOpeningBalance = sortedPrevSheets[0]
-    ? toNum(sortedPrevSheets[0].closingBalance ?? sortedPrevSheets[0].availableCash)
-    : 0;
+  const fallbackOpeningBalance = resolveOpeningFromSheets(sheetsList, targetDate);
 
   const openingBalance =
-    apiOpeningBalance !== null ? toNum(apiOpeningBalance) : fallbackOpeningBalance;
+    apiOpeningBalance !== null
+      ? toNum(apiOpeningBalance)
+      : fallbackOpeningBalance !== null
+        ? toNum(fallbackOpeningBalance)
+        : 0;
 
-  const rentCash = toNum(form.rent?.cash);
-  const cashDepositCash = toNum(form.cashDeposit?.cash);
-  const closingBalance =
-    openingBalance +
-    toNum(form.cashPaymentsIn.cash) +
-    toNum(form.wholeSaleSales.cash) +
-    toNum(form.retailSales.cash) -
-    (toNum(form.cashPaymentsOut.cash) +
-      toNum(form.cashPaymentsOut.making) +
-      toNum(form.cashPaymentsOut.cashPurchase) +
-      cashDepositCash +
-      toNum(form.expense.generalExp) +
-      toNum(form.expense.parcelExp) +
-      rentCash +
-      toNum(form.expense.employeeExp) +
-      toNum(form.expense.otherExp));
-
+  const closingBalance = computeClosingBalanceValue(openingBalance, form);
   const difference = closingBalance - grandTotal;
 
-  const fetchOpeningBalanceFromApi = useCallback(async (dateToCheck) => {
-    const dateParam = dateToCheck || getTodayLocalDate();
-    try {
-      const { data: resData } = await axios.get(
-        `${API_BASE_URL}/reports/opening-balance`,
-        {
-          params: { date: dateParam, _t: Date.now() },
-        }
+  const fetchOpeningBalanceFromApi = useCallback(
+    async (dateToCheck, candidateSheets = sheetsList) => {
+      const dateParam = dateToCheck || getTodayLocalDate();
+      const carriedFromPrior = resolveOpeningFromSheets(
+        candidateSheets,
+        dateParam
       );
-      const rawValue =
-        resData?.data?.openingBalance?.amount ??
-        resData?.data?.openingBalance ??
-        resData?.openingBalance?.amount ??
-        resData?.openingBalance ??
-        resData?.data?.amount;
 
-      if (rawValue !== undefined && rawValue !== null) {
-        setApiOpeningBalance(toNum(rawValue));
-        return toNum(rawValue);
+      try {
+        const { data: resData } = await axios.get(
+          `${API_BASE_URL}/reports/opening-balance`,
+          {
+            params: { date: dateParam, _t: Date.now() },
+          }
+        );
+        const rawValue =
+          resData?.data?.openingBalance?.amount ??
+          resData?.data?.openingBalance ??
+          resData?.openingBalance?.amount ??
+          resData?.openingBalance ??
+          resData?.data?.amount;
+
+        if (rawValue !== undefined && rawValue !== null) {
+          const parsed = toNum(rawValue);
+          const resolved =
+            parsed === 0 && carriedFromPrior !== null && carriedFromPrior !== 0
+              ? carriedFromPrior
+              : parsed;
+          setApiOpeningBalance(resolved);
+          return resolved;
+        }
+        setApiOpeningBalance(carriedFromPrior);
+        return carriedFromPrior;
+      } catch {
+        setApiOpeningBalance(carriedFromPrior);
+        return carriedFromPrior;
       }
-      setApiOpeningBalance(null);
-      return null;
-    } catch {
-      setApiOpeningBalance(null);
-      return null;
-    }
-  }, []);
+    },
+    [sheetsList]
+  );
 
   const buildBackendPayload = (
     nextForm = form,
     nextEntriesMap = itemEntriesMap,
     nextDenomData = denominationData,
-    nextStaffMap = staffPaymentsMap
+    nextStaffMap = staffPaymentsMap,
+    nextOpening = openingBalance
   ) => {
     const sheetDate = nextForm.selectedDate || getTodayLocalDate();
+    const resolvedOpen = toNum(nextOpening);
+    const resolvedClose = computeClosingBalanceValue(resolvedOpen, nextForm);
 
     return {
       sheetDate,
+      openingBalance: resolvedOpen,
+      closingBalance: resolvedClose,
       cashPaymentsIn: {
         cash: buildAmountWithEntries(
           nextForm.cashPaymentsIn.cash,
@@ -758,6 +847,9 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
     setItemEntriesMap(nextEntries);
     setStaffPaymentsMap(nextStaff);
     setDenominationData(sheet.denomination || null);
+    if (sheet.openingBalance !== undefined && sheet.openingBalance !== null) {
+      setApiOpeningBalance(toNum(sheet.openingBalance));
+    }
     setActiveSheetDate(sheetDate);
     setHasLoadedRecord(true);
     setPendingRemoteSheet(null);
@@ -766,7 +858,11 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
   const loadSheetForDate = useCallback(
     async (dateToLoad = getTodayLocalDate(), availableSheets = sheetsList) => {
       setActiveSheetDate(dateToLoad);
-      await fetchOpeningBalanceFromApi(dateToLoad);
+      const carriedOpen = await fetchOpeningBalanceFromApi(
+        dateToLoad,
+        availableSheets
+      );
+
       try {
         const { data: resData } = await axios.get(`${API_BASE_URL}/daysheets`, {
           params: {
@@ -789,6 +885,13 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
 
         if (exactMatch) {
           hydrateFromSheet(exactMatch);
+          if (
+            carriedOpen !== null &&
+            exactMatch.openingBalance !== undefined &&
+            toNum(exactMatch.openingBalance) !== toNum(carriedOpen)
+          ) {
+            setApiOpeningBalance(toNum(carriedOpen));
+          }
           setStatusMessage(`Loaded sheet for ${dateToLoad}`);
           return exactMatch;
         }
@@ -826,29 +929,52 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
     setIsSaving(true);
     setStatusMessage("");
     try {
+      const sheetDateStr = nextForm.selectedDate || getTodayLocalDate();
+      const carriedFromPrior = resolveOpeningFromSheets(
+        sheetsList,
+        sheetDateStr
+      );
+      const effectiveOpening =
+        carriedFromPrior !== null ? toNum(carriedFromPrior) : toNum(openingBalance);
+      const nextClosing = computeClosingBalanceValue(effectiveOpening, nextForm);
+
       const payload = buildBackendPayload(
         nextForm,
         nextEntriesMap,
         nextDenomData,
-        nextStaffMap
+        nextStaffMap,
+        effectiveOpening
       );
       const { data: resData } = await axios.post(
         `${API_BASE_URL}/daysheets`,
         payload
       );
-      const savedDoc = resData?.data || payload;
-      setActiveSheetDate(normalizeSheetDate(savedDoc) || payload.sheetDate);
+      const savedDoc = {
+        ...(resData?.data || payload),
+        openingBalance: effectiveOpening,
+        closingBalance: nextClosing,
+      };
+
+      setApiOpeningBalance(effectiveOpening);
+      setSheetsList((prev) => {
+        const exists = prev.some(
+          (item) => normalizeSheetDate(item) === sheetDateStr
+        );
+        const baseList = exists
+          ? prev.map((item) =>
+              normalizeSheetDate(item) === sheetDateStr ? savedDoc : item
+            )
+          : [...prev, savedDoc];
+        return propagateCarryForwardClosing(baseList, sheetDateStr, nextClosing);
+      });
+
+      setActiveSheetDate(sheetDateStr);
       setHasLoadedRecord(true);
       setPendingRemoteSheet(null);
       setStatusMessage(
-        `${sourceLabel} saved for ${
-          normalizeSheetDate(savedDoc) || payload.sheetDate
-        }`
+        `${sourceLabel} saved for ${sheetDateStr} (Closing: ${nextClosing})`
       );
-      await Promise.all([
-        loadFullMonthTable(),
-        fetchOpeningBalanceFromApi(payload.sheetDate),
-      ]);
+      await loadFullMonthTable();
       onSave?.(savedDoc);
       return savedDoc;
     } catch (err) {
@@ -1043,15 +1169,32 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
             );
           }
           if (!updatedSheet) return prev;
-          if (exists) {
-            return prev.map((item) =>
-              normalizeSheetDate(item) === updatedDate ? updatedSheet : item
-            );
-          }
-          return [updatedSheet, ...prev];
+          const nextList = exists
+            ? prev.map((item) =>
+                normalizeSheetDate(item) === updatedDate ? updatedSheet : item
+              )
+            : [updatedSheet, ...prev];
+          return propagateCarryForwardClosing(
+            nextList,
+            updatedDate,
+            getSheetClosingBalance(updatedSheet)
+          );
         });
 
         const currentDate = form.selectedDate || getTodayLocalDate();
+        if (updatedDate > currentDate) {
+          const carried = resolveOpeningFromSheets(
+            [
+              ...sheetsList.filter((s) => normalizeSheetDate(s) !== updatedDate),
+              ...(payload?.type === "delete" ? [] : [updatedSheet]),
+            ],
+            currentDate
+          );
+          if (carried !== null) {
+            setApiOpeningBalance(carried);
+          }
+        }
+
         if (updatedDate === currentDate) {
           const isUserEditing = Boolean(
             activeModal ||
@@ -1091,6 +1234,7 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
     clearEntryBoxesKeepDate,
     form.selectedDate,
     hydrateFromSheet,
+    sheetsList,
     showDenominationModal,
   ]);
 
@@ -1113,7 +1257,7 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
   const handleView = async () => {
     const effectiveDate = form.selectedDate || getTodayLocalDate();
     setIsLoading(true);
-    await fetchOpeningBalanceFromApi(effectiveDate);
+    await fetchOpeningBalanceFromApi(effectiveDate, sheetsList);
     try {
       const { data: resData } = await axios.get(`${API_BASE_URL}/daysheets`, {
         params: {
@@ -1752,4 +1896,3 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
     </>
   );
 }
-

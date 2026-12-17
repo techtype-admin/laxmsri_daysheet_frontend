@@ -938,6 +938,20 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
         carriedFromPrior !== null ? toNum(carriedFromPrior) : toNum(openingBalance);
       const nextClosing = computeClosingBalanceValue(effectiveOpening, nextForm);
 
+      const nextAvailableCash =
+        nextDenomData !== null
+          ? toNum(nextDenomData.grandTotal)
+          : computeAvailableCash(nextForm);
+
+      const nextOnlineTotal = STAFF_KEYS.reduce((sum, key) => {
+        const s = nextStaffMap[key];
+        if (!s) return sum;
+        return sum + getStaffTotalsFromRecord(s, s.openingBalance).staffBalance;
+      }, 0);
+
+      const nextGrandTotal = nextAvailableCash + nextOnlineTotal;
+      const nextDifference = nextClosing - nextGrandTotal;
+
       const payload = buildBackendPayload(
         nextForm,
         nextEntriesMap,
@@ -945,12 +959,22 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
         nextStaffMap,
         effectiveOpening
       );
-      const { data: resData } = await axios.post(
-        `${API_BASE_URL}/daysheets`,
-        payload
-      );
+
+      const balanceReportPayload = {
+        reportDate: sheetDateStr,
+        openingBalance: { amount: effectiveOpening },
+        closingBalance: { amount: nextClosing },
+        grandTotal: { amount: nextGrandTotal },
+        difference: { amount: nextDifference },
+      };
+
+      const [sheetRes] = await Promise.all([
+        axios.post(`${API_BASE_URL}/daysheets`, payload),
+        axios.post(`${API_BASE_URL}/reports`, balanceReportPayload),
+      ]);
+
       const savedDoc = {
-        ...(resData?.data || payload),
+        ...(sheetRes?.data?.data || payload),
         openingBalance: effectiveOpening,
         closingBalance: nextClosing,
       };
@@ -972,14 +996,16 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
       setHasLoadedRecord(true);
       setPendingRemoteSheet(null);
       setStatusMessage(
-        `${sourceLabel} saved for ${sheetDateStr} (Closing: ${nextClosing})`
+        `${sourceLabel} & Balance Report saved for ${sheetDateStr} (Closing: ${nextClosing})`
       );
       await loadFullMonthTable();
       onSave?.(savedDoc);
       return savedDoc;
     } catch (err) {
       setStatusMessage(
-        err.response?.data?.message || err.message || "Failed to save DaySheet"
+        err.response?.data?.message ||
+          err.message ||
+          "Failed to save DaySheet and Balance Report"
       );
       return null;
     } finally {
@@ -1332,9 +1358,7 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
           )}
 
           <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12 lg:gap-x-8">
-            {/* First Section (col-8 on desktop): Entry Sections & Controls */}
             <div className="grid grid-cols-1 gap-6 sm:grid-cols-3 sm:gap-x-6 lg:col-span-8">
-              {/* Sub-column 1: Available Cash, Inflows & Sales */}
               <div className="space-y-3.5">
                 <SectionGroup
                   title="Available Cash"
@@ -1509,7 +1533,6 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
                 </SectionGroup>
               </div>
 
-              {/* Sub-column 2: Cash Payments Out, Expense & Rent */}
               <div className="space-y-3.5">
                 <SectionGroup
                   title="Payments Out"
@@ -1698,7 +1721,6 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
                 </SectionGroup>
               </div>
 
-              {/* Sub-column 3: Owners, Online Payments, Save/Clear & Date */}
               <div className="space-y-5">
                 <SectionGroup
                   title="Owners"
@@ -1818,7 +1840,6 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
               </div>
             </div>
 
-            {/* Second Section (col-4 on desktop): Day Calculations */}
             <div className="space-y-3 rounded-xs border border-slate-500/80 bg-[#889494]/90 p-4 text-slate-950 shadow-lg lg:col-span-4">
               <h2 className="border-b border-slate-500/60 pb-1.5 text-center text-sm font-bold tracking-wide text-white drop-shadow-xs">
                 Day Calculations

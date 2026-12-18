@@ -10,7 +10,8 @@ const createRow = (id, name = "", amount = "") => ({
 });
 
 const toNum = (val) => {
-  const parsed = parseFloat(val);
+  if (val === "" || val === null || val === undefined) return 0;
+  const parsed = Number(val);
   return Number.isFinite(parsed) ? parsed : 0;
 };
 
@@ -49,28 +50,25 @@ const resolveStaffKey = (staffKey, staffLabel) => {
 };
 
 const sumEntries = (entries, fallbackTotal = 0) => {
-  if (Array.isArray(entries)) {
+  if (Array.isArray(entries) && entries.length > 0) {
     return entries.reduce((s, r) => s + toNum(r?.amount), 0);
   }
   return toNum(fallbackTotal);
 };
 
-// staffBalance = openingBalance + inGrandTotal - outGrandTotal
-const computeStaffBalance = (openingBal, inTotal, outTotal) =>
-  toNum(openingBal) + toNum(inTotal) - toNum(outTotal);
-
-const getSheetStaffBalance = (staffObj, fallbackOpening = 0) => {
-  if (!staffObj || typeof staffObj !== "object") return toNum(fallbackOpening);
-  const openingBal =
-    staffObj.openingBalance !== undefined && staffObj.openingBalance !== null
-      ? toNum(staffObj.openingBalance)
-      : toNum(fallbackOpening);
+const getSheetStaffOpeningCarry = (staffObj) => {
+  if (!staffObj || typeof staffObj !== "object") return 0;
+  if (staffObj.staffBalance !== undefined && staffObj.staffBalance !== null) {
+    return toNum(staffObj.staffBalance);
+  }
+  if (staffObj.netTotal !== undefined && staffObj.netTotal !== null) {
+    return toNum(staffObj.netTotal);
+  }
   const inTotal = sumEntries(staffObj.inPayments, staffObj.inGrandTotal);
   const outTotal = sumEntries(staffObj.outPayments, staffObj.outGrandTotal);
-  return computeStaffBalance(openingBal, inTotal, outTotal);
+  return toNum(staffObj.openingBalance) + inTotal - outTotal;
 };
 
-// Rotates openingBalance & staffName day-to-day within the same month (resets on new month).
 const computeRotatedStaffFromMonthSheets = (sheets, targetDate, activeKey) => {
   const targetMonth = getMonthKey(targetDate);
   const sameMonthPriorSheets = [...(Array.isArray(sheets) ? sheets : [])]
@@ -86,7 +84,6 @@ const computeRotatedStaffFromMonthSheets = (sheets, targetDate, activeKey) => {
       )
     );
 
-  let runningOpening = 0;
   let rotatedName = "";
   let rotatedCode = "";
   let hasPriorSheet = false;
@@ -95,9 +92,7 @@ const computeRotatedStaffFromMonthSheets = (sheets, targetDate, activeKey) => {
     const entry = sheet?.onlinePayments?.[activeKey];
     if (!entry) continue;
 
-    runningOpening = getSheetStaffBalance(entry, runningOpening);
     hasPriorSheet = true;
-
     if (typeof entry.staffName === "string" && entry.staffName.trim()) {
       rotatedName = entry.staffName.trim();
     }
@@ -107,7 +102,6 @@ const computeRotatedStaffFromMonthSheets = (sheets, targetDate, activeKey) => {
   }
 
   return {
-    openingBalance: runningOpening,
     staffName: rotatedName,
     staffCode: rotatedCode,
     hasPriorSheet,
@@ -194,17 +188,17 @@ export default function StaffOnlinePaymentsModal({
   staffLabel = "STAFF 1",
   staffKey,
   sheetDate,
+  openingBalance: propOpeningBalance = 0,
   daysheetEndpoint = "/daysheets",
-  openingBalance: openingBalanceProp = 0,
   initialData,
   onClose,
   onSave,
 }) {
   const [staffCode, setStaffCode] = useState(staffLabel);
   const [staffName, setStaffName] = useState("");
-  const [openingBalance, setOpeningBalance] = useState(0);
   const [isStaffNameLocked, setIsStaffNameLocked] = useState(false);
-  const [loadingOpening, setLoadingOpening] = useState(false);
+  const [loadingMeta, setLoadingMeta] = useState(false);
+  const [carriedOpening, setCarriedOpening] = useState(0);
   const [inPayments, setInPayments] = useState([
     createRow(1),
     createRow(2),
@@ -232,12 +226,11 @@ export default function StaffOnlinePaymentsModal({
     setStaffCode(staffObj?.staffCode || initialData?.staffCode || staffLabel);
     setStaffName(staffObj?.staffName || initialData?.staffName || "");
 
-    const initialOpening =
+    const initialOpen =
       staffObj?.openingBalance !== undefined && staffObj?.openingBalance !== null
         ? toNum(staffObj.openingBalance)
-        : toNum(openingBalanceProp);
-    setOpeningBalance(initialOpening);
-    setIsStaffNameLocked(initialOpening !== 0);
+        : toNum(propOpeningBalance);
+    setCarriedOpening(initialOpen);
 
     const sourceIn = staffObj?.inPayments ?? initialData?.inPayments;
     const sourceOut = staffObj?.outPayments ?? initialData?.outPayments;
@@ -262,7 +255,7 @@ export default function StaffOnlinePaymentsModal({
 
     setInPayments(existingIn);
     setOutPayments(existingOut);
-  }, [isOpen, initialData, staffKey, staffLabel, openingBalanceProp]);
+  }, [isOpen, initialData, staffKey, staffLabel, propOpeningBalance]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -276,28 +269,17 @@ export default function StaffOnlinePaymentsModal({
       initialData?.staffCode || staffLabel
     );
 
-    const syncStaffCarryForward = async () => {
-      setLoadingOpening(true);
+    const syncStaffMeta = async () => {
+      setLoadingMeta(true);
       try {
-        let currentSheetStaff = null;
-        if (targetDate) {
-          try {
-            const res = await axios.get(`${API}${daysheetEndpoint}/${targetDate}`);
-            const sheet = res?.data?.data || res?.data;
-            currentSheetStaff = sheet?.onlinePayments?.[activeKey] || null;
-          } catch {
-            currentSheetStaff = null;
-          }
-        }
-
         const listRes = await axios.get(`${API}${daysheetEndpoint}`, {
           params: { _t: Date.now() },
         });
         const sheets = Array.isArray(listRes?.data?.data)
           ? listRes.data.data
           : Array.isArray(listRes?.data)
-          ? listRes.data
-          : [];
+            ? listRes.data
+            : [];
 
         const rotatedFromPrev = computeRotatedStaffFromMonthSheets(
           sheets,
@@ -306,48 +288,54 @@ export default function StaffOnlinePaymentsModal({
         );
 
         if (!cancelled) {
-          const resolvedOpening =
-            currentSheetStaff &&
-            currentSheetStaff.openingBalance !== undefined &&
-            currentSheetStaff.openingBalance !== null
-              ? toNum(currentSheetStaff.openingBalance)
-              : rotatedFromPrev.hasPriorSheet
-              ? rotatedFromPrev.openingBalance
-              : toNum(openingBalanceProp);
+          const priorSheet = sheets
+            .filter((s) => {
+              const d = normalizeDateStr(s?.sheetDate || s?.fromDate || s?.date);
+              return (
+                d &&
+                (!targetDate || d < targetDate) &&
+                (!targetDate || getMonthKey(d) === getMonthKey(targetDate))
+              );
+            })
+            .sort((a, b) =>
+              normalizeDateStr(a?.sheetDate || a?.fromDate || a?.date).localeCompare(
+                normalizeDateStr(b?.sheetDate || b?.fromDate || b?.date)
+              )
+            )
+            .at(-1);
 
-          setOpeningBalance(resolvedOpening);
+          const priorCarry = rotatedFromPrev.hasPriorSheet
+            ? getSheetStaffOpeningCarry(priorSheet?.onlinePayments?.[activeKey])
+            : 0;
+
           setIsStaffNameLocked(
-            resolvedOpening !== 0 || rotatedFromPrev.hasPriorSheet
+            priorCarry !== 0 || rotatedFromPrev.hasPriorSheet
           );
 
-          const resolvedName =
-            (typeof currentSheetStaff?.staffName === "string" &&
-              currentSheetStaff.staffName.trim()) ||
-            rotatedFromPrev.staffName ||
-            (typeof initialData?.staffName === "string" &&
-              initialData.staffName.trim()) ||
-            "";
-          setStaffName(resolvedName);
+          if (priorCarry !== 0) {
+            setCarriedOpening(priorCarry);
+          }
 
-          const resolvedCode =
-            (typeof currentSheetStaff?.staffCode === "string" &&
-              currentSheetStaff.staffCode.trim()) ||
-            rotatedFromPrev.staffCode ||
-            (typeof initialData?.staffCode === "string" &&
-              initialData.staffCode.trim()) ||
-            staffLabel;
-          setStaffCode(resolvedCode);
+          setStaffName((prev) =>
+            prev?.trim() ? prev : rotatedFromPrev.staffName || ""
+          );
+
+          setStaffCode((prev) =>
+            prev?.trim() && prev !== staffLabel
+              ? prev
+              : rotatedFromPrev.staffCode || staffLabel
+          );
         }
       } catch {
         // Keep current state on network error
       } finally {
         if (!cancelled) {
-          setLoadingOpening(false);
+          setLoadingMeta(false);
         }
       }
     };
 
-    syncStaffCarryForward();
+    syncStaffMeta();
 
     return () => {
       cancelled = true;
@@ -358,12 +346,10 @@ export default function StaffOnlinePaymentsModal({
     staffKey,
     staffLabel,
     daysheetEndpoint,
-    openingBalanceProp,
     initialData?.sheetDate,
     initialData?.fromDate,
     initialData?.staffKey,
     initialData?.staffCode,
-    initialData?.staffName,
   ]);
 
   if (!isOpen) return null;
@@ -371,7 +357,9 @@ export default function StaffOnlinePaymentsModal({
   const addRow = (setter) => {
     setter((prev) => {
       const nextId =
-        prev.length > 0 ? Math.max(...prev.map((r) => Number(r.id) || 0)) + 1 : 1;
+        prev.length > 0
+          ? Math.max(...prev.map((r) => Number(r.id) || 0)) + 1
+          : 1;
       return [...prev, createRow(nextId)];
     });
   };
@@ -398,12 +386,8 @@ export default function StaffOnlinePaymentsModal({
     0
   );
 
-  // staffBalance = openingBalance + inGrandTotal - outGrandTotal
-  const staffBalance = computeStaffBalance(
-    openingBalance,
-    inGrandTotal,
-    outGrandTotal
-  );
+  const openingBalance = carriedOpening;
+  const staffBalance = openingBalance + inGrandTotal - outGrandTotal;
 
   const handleSave = () => {
     onSave?.({
@@ -423,7 +407,6 @@ export default function StaffOnlinePaymentsModal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 select-none">
       <div className="w-full max-w-3xl overflow-hidden rounded-xs border border-slate-600 bg-[#99a3a3] text-slate-900 shadow-2xl">
-        {/* Top Header */}
         <div className="flex items-center justify-between border-b border-slate-500/70 bg-[#99a3a3] px-4 py-2.5">
           <div>
             <h3 className="text-[14px] font-bold text-slate-900">
@@ -447,7 +430,6 @@ export default function StaffOnlinePaymentsModal({
           </button>
         </div>
 
-        {/* Staff Attributes Row */}
         <div className="grid grid-cols-1 gap-3 border-b border-slate-500/50 bg-[#99a3a3] px-4 py-2.5 sm:grid-cols-3">
           <div className="flex items-center gap-2">
             <label
@@ -503,12 +485,11 @@ export default function StaffOnlinePaymentsModal({
               aria-readonly="true"
               className="flex h-7 w-full cursor-not-allowed items-center justify-end border border-slate-500/80 bg-[#c2c9c9] px-2 text-right text-[12px] font-bold text-slate-900 tabular-nums"
             >
-              {loadingOpening ? "..." : openingBalance.toLocaleString("en-IN")}
+              {loadingMeta ? "..." : openingBalance.toLocaleString("en-IN")}
             </span>
           </div>
         </div>
 
-        {/* Two Columns: In Payments & Out Payments */}
         <div className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-2">
           <PaymentColumn
             title="In Payments"
@@ -533,7 +514,6 @@ export default function StaffOnlinePaymentsModal({
           />
         </div>
 
-        {/* Bottom Action Bar */}
         <div className="flex items-center justify-end border-t border-slate-500/70 bg-[#99a3a3] px-4 py-2.5">
           <div className="flex items-center gap-2">
             <button

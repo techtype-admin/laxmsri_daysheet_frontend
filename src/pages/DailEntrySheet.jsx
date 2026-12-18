@@ -52,45 +52,16 @@ const filterRecordsByDateRange = (records = [], fromVal, toVal) =>
   });
 
 const createInitialFormState = () => ({
-  cashPaymentsIn: {
-    cash: "",
-    bank: "",
-  },
-  goodsReturn: {
-    cash: "",
-  },
-  wholeSaleSales: {
-    cash: "",
-    bank: "",
-  },
-  retailSales: {
-    cash: "",
-    bank: "",
-  },
-  creditSales: {
-    cash: "",
-  },
-  cashPaymentsOut: {
-    cash: "",
-    bank: "",
-    making: "",
-    cashPurchase: "",
-  },
-  cashDeposit: {
-    cash: "",
-  },
-  purchase: {
-    pr: "",
-    gr: "",
-  },
-  rent: {
-    cash: "",
-    bank: "",
-  },
-  owners: {
-    slr: "",
-    ssr: "",
-  },
+  cashPaymentsIn: { cash: "", bank: "" },
+  goodsReturn: { cash: "" },
+  wholeSaleSales: { cash: "", bank: "" },
+  retailSales: { cash: "", bank: "" },
+  creditSales: { cash: "" },
+  cashPaymentsOut: { cash: "", bank: "", making: "", cashPurchase: "" },
+  cashDeposit: { cash: "" },
+  purchase: { pr: "", gr: "" },
+  rent: { cash: "", bank: "" },
+  owners: { slr: "", ssr: "" },
   expense: {
     generalExp: "",
     parcelExp: "",
@@ -226,25 +197,25 @@ const computeCarriedStaffMapFromSheets = (sheets = [], targetDate = "") => {
 };
 
 const computeAvailableCash = (nextForm) => {
-  const cashIn = toNum(nextForm.cashPaymentsIn.cash);
-  const wholesaleCash = toNum(nextForm.wholeSaleSales.cash);
-  const retailCash = toNum(nextForm.retailSales.cash);
-  const creditCash = toNum(nextForm.creditSales.cash);
-  const goodsReturnCash = toNum(nextForm.goodsReturn.cash);
+  const cashIn = toNum(nextForm.cashPaymentsIn?.cash);
+  const wholesaleCash = toNum(nextForm.wholeSaleSales?.cash);
+  const retailCash = toNum(nextForm.retailSales?.cash);
+  const creditCash = toNum(nextForm.creditSales?.cash);
+  const goodsReturnCash = toNum(nextForm.goodsReturn?.cash);
 
   const cashOutTotal =
-    toNum(nextForm.cashPaymentsOut.cash) +
-    toNum(nextForm.cashPaymentsOut.making) +
-    toNum(nextForm.cashPaymentsOut.cashPurchase) +
+    toNum(nextForm.cashPaymentsOut?.cash) +
+    toNum(nextForm.cashPaymentsOut?.making) +
+    toNum(nextForm.cashPaymentsOut?.cashPurchase) +
     toNum(nextForm.cashDeposit?.cash);
 
   const expenseTotal =
-    toNum(nextForm.expense.generalExp) +
-    toNum(nextForm.expense.parcelExp) +
-    toNum(nextForm.expense.gst) +
-    toNum(nextForm.expense.rent) +
-    toNum(nextForm.expense.employeeExp) +
-    toNum(nextForm.expense.otherExp);
+    toNum(nextForm.expense?.generalExp) +
+    toNum(nextForm.expense?.parcelExp) +
+    toNum(nextForm.expense?.gst) +
+    toNum(nextForm.expense?.rent) +
+    toNum(nextForm.expense?.employeeExp) +
+    toNum(nextForm.expense?.otherExp);
 
   return (
     cashIn +
@@ -257,31 +228,37 @@ const computeAvailableCash = (nextForm) => {
   );
 };
 
-const computeClosingBalanceValue = (openingBal, nextForm) =>
-  toNum(openingBal) +
-  toNum(nextForm.cashPaymentsIn.cash) +
-  toNum(nextForm.wholeSaleSales.cash) +
-  toNum(nextForm.retailSales.cash) -
-  (toNum(nextForm.cashPaymentsOut.cash) +
-    toNum(nextForm.cashPaymentsOut.making) +
-    toNum(nextForm.cashPaymentsOut.cashPurchase) +
-    toNum(nextForm.cashDeposit?.cash) +
-    toNum(nextForm.expense.generalExp) +
-    toNum(nextForm.expense.parcelExp) +
-    toNum(nextForm.rent?.cash) +
-    toNum(nextForm.expense.employeeExp) +
-    toNum(nextForm.expense.otherExp));
+const computeClosingBalanceValue = (openingBal, nextForm) => {
+  const inflowsCash =
+    toNum(openingBal) +
+    toNum(nextForm.cashPaymentsIn?.cash) +
+    toNum(nextForm.wholeSaleSales?.cash) +
+    toNum(nextForm.retailSales?.cash);
 
-const getSheetClosingBalance = (sheet) => {
-  if (!sheet) return 0;
-  if (sheet.closingBalance !== undefined && sheet.closingBalance !== null) {
-    return toNum(sheet.closingBalance);
-  }
-  const openVal = toNum(sheet.openingBalance);
-  const cashIn = toNum(sheet?.cashPaymentsIn?.cash?.total);
-  const wsCash = toNum(sheet?.wholeSaleSales?.cash?.total);
-  const rtCash = toNum(sheet?.retailSales?.cash?.total);
-  const outCash =
+  const outflowsCash =
+    toNum(nextForm.cashPaymentsOut?.cash) +
+    toNum(nextForm.cashPaymentsOut?.making) +
+    toNum(nextForm.cashPaymentsOut?.cashPurchase) +
+    toNum(nextForm.cashDeposit?.cash) +
+    toNum(nextForm.expense?.generalExp) +
+    toNum(nextForm.expense?.parcelExp) +
+    toNum(nextForm.rent?.cash) +
+    toNum(nextForm.expense?.employeeExp) +
+    toNum(nextForm.expense?.otherExp) +
+    toNum(nextForm.owners?.slr) +
+    toNum(nextForm.owners?.ssr);
+
+  return inflowsCash - outflowsCash;
+};
+
+const computeSheetClosingFromRecord = (openingBal, sheet) => {
+  const inflowsCash =
+    toNum(openingBal) +
+    toNum(sheet?.cashPaymentsIn?.cash?.total) +
+    toNum(sheet?.wholeSaleSales?.cash?.total) +
+    toNum(sheet?.retailSales?.cash?.total);
+
+  const outflowsCash =
     toNum(sheet?.cashPaymentsOut?.cash?.total) +
     toNum(sheet?.cashPaymentsOut?.making?.total) +
     toNum(sheet?.cashPaymentsOut?.cashPurchase?.total) +
@@ -290,8 +267,16 @@ const getSheetClosingBalance = (sheet) => {
     toNum(sheet?.expense?.parcelExp?.total) +
     toNum(sheet?.rent?.cash?.total) +
     toNum(sheet?.expense?.employeeExp?.total) +
-    toNum(sheet?.expense?.otherExp?.total);
-  return openVal + cashIn + wsCash + rtCash - outCash;
+    toNum(sheet?.expense?.otherExp?.total) +
+    toNum(sheet?.owners?.slr?.total) +
+    toNum(sheet?.owners?.ssr?.total);
+
+  return inflowsCash - outflowsCash;
+};
+
+const getSheetClosingBalance = (sheet) => {
+  if (!sheet) return 0;
+  return computeSheetClosingFromRecord(sheet.openingBalance, sheet);
 };
 
 const resolveOpeningFromSheets = (sheets = [], targetDateStr = "") => {
@@ -327,20 +312,7 @@ const propagateCarryForwardClosing = (sheets = [], changedDateStr, newClosing) =
 
     if (runningPrevClosing !== null && d > changedDateStr) {
       const nextOpen = runningPrevClosing;
-      const cashIn = toNum(sheet?.cashPaymentsIn?.cash?.total);
-      const wsCash = toNum(sheet?.wholeSaleSales?.cash?.total);
-      const rtCash = toNum(sheet?.retailSales?.cash?.total);
-      const outCash =
-        toNum(sheet?.cashPaymentsOut?.cash?.total) +
-        toNum(sheet?.cashPaymentsOut?.making?.total) +
-        toNum(sheet?.cashPaymentsOut?.cashPurchase?.total) +
-        toNum(sheet?.cashDeposit?.cash?.total) +
-        toNum(sheet?.expense?.generalExp?.total) +
-        toNum(sheet?.expense?.parcelExp?.total) +
-        toNum(sheet?.rent?.cash?.total) +
-        toNum(sheet?.expense?.employeeExp?.total) +
-        toNum(sheet?.expense?.otherExp?.total);
-      const nextClose = nextOpen + cashIn + wsCash + rtCash - outCash;
+      const nextClose = computeSheetClosingFromRecord(nextOpen, sheet);
       runningPrevClosing = nextClose;
       return {
         ...sheet,
@@ -352,6 +324,13 @@ const propagateCarryForwardClosing = (sheets = [], changedDateStr, newClosing) =
     return sheet;
   });
 };
+
+const computeOnlinePaymentsTotalFromMap = (staffPaymentsMap = {}) =>
+  STAFF_KEYS.reduce((sum, key) => {
+    const s = staffPaymentsMap[key];
+    if (!s) return sum;
+    return sum + getStaffTotalsFromRecord(s, s.openingBalance).staffBalance;
+  }, 0);
 
 const buildAmountWithEntries = (val, entries = []) => ({
   total:
@@ -492,13 +471,7 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
   const [statusMessage, setStatusMessage] = useState("");
 
   const availableCash = computeAvailableCash(form);
-
-  const onlinePaymentsTotal = STAFF_KEYS.reduce((sum, key) => {
-    const s = staffPaymentsMap[key];
-    if (!s) return sum;
-    return sum + getStaffTotalsFromRecord(s, s.openingBalance).staffBalance;
-  }, 0);
-
+  const onlinePaymentsTotal = computeOnlinePaymentsTotalFromMap(staffPaymentsMap);
   const availableCashValue =
     denominationData !== null
       ? toNum(denominationData.grandTotal)
@@ -935,20 +908,16 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
         sheetDateStr
       );
       const effectiveOpening =
-        carriedFromPrior !== null ? toNum(carriedFromPrior) : toNum(openingBalance);
+        carriedFromPrior !== null
+          ? toNum(carriedFromPrior)
+          : toNum(openingBalance);
       const nextClosing = computeClosingBalanceValue(effectiveOpening, nextForm);
 
       const nextAvailableCash =
         nextDenomData !== null
           ? toNum(nextDenomData.grandTotal)
           : computeAvailableCash(nextForm);
-
-      const nextOnlineTotal = STAFF_KEYS.reduce((sum, key) => {
-        const s = nextStaffMap[key];
-        if (!s) return sum;
-        return sum + getStaffTotalsFromRecord(s, s.openingBalance).staffBalance;
-      }, 0);
-
+      const nextOnlineTotal = computeOnlinePaymentsTotalFromMap(nextStaffMap);
       const nextGrandTotal = nextAvailableCash + nextOnlineTotal;
       const nextDifference = nextClosing - nextGrandTotal;
 

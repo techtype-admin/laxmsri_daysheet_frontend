@@ -14,7 +14,7 @@ export default function App() {
           <Routes>
             <Route path="/home" element={<Dashboard />} />
             <Route path="/" element={<DailyEntrySheet />} />
-            <Route path="report" element={<Reports/>} />
+            <Route path="reports" element={<Reports/>} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </main>

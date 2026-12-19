@@ -91,6 +91,15 @@ const toNum = (val) => {
   return Number.isFinite(parsed) ? parsed : 0;
 };
 
+const getPreviousDateStr = (dateStr) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr || "")) return "";
+  const [y, m, d] = dateStr.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d - 1)).toISOString().slice(0, 10);
+};
+
+const getMonthKey = (dateStr) =>
+  typeof dateStr === "string" && dateStr.length >= 7 ? dateStr.slice(0, 7) : "";
+
 const extractOpeningBalance = (resData) => {
   const raw =
     resData?.data?.openingBalance?.amount ??
@@ -174,6 +183,38 @@ const normalizeStaffEntry = (staff, index) => {
     netTotal: computedBalance,
     staffBalance: computedBalance,
   };
+};
+
+const buildNextDayStaffMap = (prevSheet, currentDateStr) => {
+  const nextMap = createEmptyStaffMap();
+  if (!prevSheet?.onlinePayments || typeof prevSheet.onlinePayments !== "object") {
+    return nextMap;
+  }
+
+  const sameMonth =
+    !prevSheet.sheetDate ||
+    getMonthKey(prevSheet.sheetDate) === getMonthKey(currentDateStr);
+
+  STAFF_KEYS.forEach((key, idx) => {
+    const raw = getRawStaffFromSheet(prevSheet, key, idx);
+    const normalized = normalizeStaffEntry(raw, idx);
+    if (!normalized) return;
+
+    const nextOpening = sameMonth ? toNum(normalized.staffBalance) : 0;
+    nextMap[key] = {
+      staffCode: normalized.staffCode,
+      staffName: normalized.staffName,
+      openingBalance: nextOpening,
+      inPayments: [],
+      outPayments: [],
+      inGrandTotal: 0,
+      outGrandTotal: 0,
+      netTotal: nextOpening,
+      staffBalance: nextOpening,
+    };
+  });
+
+  return nextMap;
 };
 
 const computeOnlinePaymentsTotal = (staffPaymentsMap = {}) =>
@@ -339,7 +380,7 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
     try {
       const { data: resData } = await axios.get(
         `${API_BASE_URL}/reports/opening-balance`,
-        { params: { date: selectedDate } }
+        { params: { date: selectedDate, prefer: "report" } }
       );
       const carriedOpening = extractOpeningBalance(resData);
       const meta = {
@@ -399,6 +440,19 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
         const carried = await carriedPromise;
 
         if (err?.response?.status === 404) {
+          const prevDate = getPreviousDateStr(dateStr);
+          if (prevDate) {
+            try {
+              const { data: prevRes } = await axios.get(
+                `${API_BASE_URL}/daysheets/${prevDate}`
+              );
+              const prevSheet = prevRes?.data || prevRes?.sheet || prevRes;
+              setStaffPaymentsMap(buildNextDayStaffMap(prevSheet, dateStr));
+            } catch {
+              setStaffPaymentsMap(createEmptyStaffMap());
+            }
+          }
+
           if (showNotFoundMessage) {
             setSaveStatus({
               type: "error",

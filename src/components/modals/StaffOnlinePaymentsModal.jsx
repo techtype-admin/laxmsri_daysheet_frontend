@@ -196,7 +196,6 @@ export default function StaffOnlinePaymentsModal({
 }) {
   const [staffCode, setStaffCode] = useState(staffLabel);
   const [staffName, setStaffName] = useState("");
-  const [isStaffNameLocked, setIsStaffNameLocked] = useState(false);
   const [loadingMeta, setLoadingMeta] = useState(false);
   const [carriedOpening, setCarriedOpening] = useState(0);
   const [inPayments, setInPayments] = useState([
@@ -223,8 +222,19 @@ export default function StaffOnlinePaymentsModal({
         ? initialData.onlinePayments[activeKey]
         : initialData;
 
-    setStaffCode(staffObj?.staffCode || initialData?.staffCode || staffLabel);
-    setStaffName(staffObj?.staffName || initialData?.staffName || "");
+    const resolvedCode = (
+      staffObj?.staffCode ||
+      initialData?.staffCode ||
+      staffLabel
+    ).trim();
+    const resolvedName = (
+      staffObj?.staffName ||
+      initialData?.staffName ||
+      ""
+    ).trim();
+
+    setStaffCode(resolvedCode);
+    setStaffName(resolvedName);
 
     const initialOpen =
       staffObj?.openingBalance !== undefined && staffObj?.openingBalance !== null
@@ -308,11 +318,7 @@ export default function StaffOnlinePaymentsModal({
             ? getSheetStaffOpeningCarry(priorSheet?.onlinePayments?.[activeKey])
             : 0;
 
-          setIsStaffNameLocked(
-            priorCarry !== 0 || rotatedFromPrev.hasPriorSheet
-          );
-
-          if (priorCarry !== 0) {
+          if (rotatedFromPrev.hasPriorSheet) {
             setCarriedOpening(priorCarry);
           }
 
@@ -354,6 +360,9 @@ export default function StaffOnlinePaymentsModal({
 
   if (!isOpen) return null;
 
+  const openingBalance = carriedOpening;
+  const isStaffNameLocked = openingBalance !== 0;
+
   const addRow = (setter) => {
     setter((prev) => {
       const nextId =
@@ -386,7 +395,6 @@ export default function StaffOnlinePaymentsModal({
     0
   );
 
-  const openingBalance = carriedOpening;
   const staffBalance = openingBalance + inGrandTotal - outGrandTotal;
 
   const handleSave = () => {
@@ -465,7 +473,7 @@ export default function StaffOnlinePaymentsModal({
               }}
               title={
                 isStaffNameLocked
-                  ? "Staff Name is locked while an opening balance is active"
+                  ? "Staff Name is locked while opening balance is not zero"
                   : "Enter staff name"
               }
               placeholder="Enter staff name..."

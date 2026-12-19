@@ -47,6 +47,15 @@ const toNum = (val) => {
   return Number.isFinite(parsed) ? parsed : 0;
 };
 
+const extractAmount = (input, fallback = 0) => {
+  if (input && typeof input === "object" && "amount" in input) {
+    return toNum(input.amount) || fallback;
+  }
+  return input !== undefined && input !== null && input !== ""
+    ? toNum(input)
+    : fallback;
+};
+
 const normalizeSheetDate = (sheet) => {
   const raw = sheet?.sheetDate || sheet?.fromDate || sheet?.date || "";
   if (!raw) return "";
@@ -104,19 +113,46 @@ const createEmptyAggregatedReport = () => {
     rent: { cash: 0, bank: 0 },
     owners: { slr: 0, ssr: 0 },
     onlinePayments: staffSummary,
+    dayCalculations: {
+      openingBalance: 0,
+      closingBalance: 0,
+      grandTotal: 0,
+      difference: 0,
+      source: "",
+      sourceDate: "",
+    },
   };
 };
 
-const aggregateSheets = (sheets = []) => {
+const aggregateSheets = (
+  sheets = [],
+  reportDocsByDate = {},
+  openingFallback = null
+) => {
   const agg = createEmptyAggregatedReport();
   const list = Array.isArray(sheets) ? sheets : [];
-  if (list.length === 0) return { data: agg, hasRecords: false };
+  if (list.length === 0) {
+    if (openingFallback) {
+      agg.dayCalculations.openingBalance = toNum(openingFallback.openingBalance);
+      agg.dayCalculations.source = openingFallback.source || "";
+      agg.dayCalculations.sourceDate = openingFallback.sourceDate || "";
+    }
+    return { data: agg, hasRecords: false };
+  }
 
   const sortedAsc = [...list].sort((a, b) =>
     normalizeSheetDate(a).localeCompare(normalizeSheetDate(b))
   );
 
-  for (const sheet of sortedAsc) {
+  let onlineTotalSum = 0;
+  let hasAnyReportDoc = false;
+  let openingSum = 0;
+  let closingSum = 0;
+  let grandTotalSum = 0;
+  let differenceSum = 0;
+
+  sortedAsc.forEach((sheet, index) => {
+    const sheetDate = normalizeSheetDate(sheet);
     const pInCash = toNum(sheet?.cashPaymentsIn?.cash?.total);
     const pInBank = toNum(sheet?.cashPaymentsIn?.bank?.total);
     const wsCash = toNum(sheet?.wholeSaleSales?.cash?.total);
@@ -196,9 +232,103 @@ const aggregateSheets = (sheets = []) => {
       } else {
         agg.onlinePayments[key].label = `STAFF ${idx + 1}`;
       }
-      agg.onlinePayments[key].value += getStaffDisplayValue(sObj);
+      const staffBal = getStaffDisplayValue(sObj);
+      agg.onlinePayments[key].value += staffBal;
+      onlineTotalSum += staffBal;
     });
+
+    const reportDoc = sheetDate ? reportDocsByDate[sheetDate] : null;
+    if (reportDoc) {
+      hasAnyReportDoc = true;
+      const docOpen = extractAmount(reportDoc.openingBalance, 0);
+      const docClose = extractAmount(reportDoc.closingBalance, 0);
+      const docGrand = extractAmount(reportDoc.grandTotal, 0);
+      const docDiff = extractAmount(reportDoc.difference, docClose - docGrand);
+
+      if (sortedAsc.length === 1) {
+        openingSum = docOpen;
+        closingSum = docClose;
+        grandTotalSum = docGrand;
+        differenceSum = docDiff;
+      } else {
+        if (index === 0) openingSum = docOpen;
+        if (index === sortedAsc.length - 1) closingSum = docClose;
+        grandTotalSum += docGrand;
+        differenceSum += docDiff;
+      }
+    } else if (sortedAsc.length === 1) {
+      const fallbackOpen =
+        openingFallback?.openingBalance !== undefined
+          ? toNum(openingFallback.openingBalance)
+          : toNum(
+              sheet?.dayCalculations?.openingBalance ?? sheet?.openingBalance
+            );
+      const inflows = fallbackOpen + pInCash + wsCash + rtCash;
+      const outflows =
+        pOutCash +
+        makingCash +
+        cashPurCash +
+        cashDepCash +
+        genExp +
+        parExp +
+        rCash +
+        empExp +
+        othExp +
+        slrAmt +
+        ssrAmt;
+      const fallbackClose =
+        sheet?.dayCalculations?.closingBalance !== undefined
+          ? toNum(sheet.dayCalculations.closingBalance)
+          : inflows - outflows;
+      const fallbackGrand =
+        sheet?.dayCalculations?.grandTotal !== undefined
+          ? toNum(sheet.dayCalculations.grandTotal)
+          : sheetAvailableCash + onlineTotalSum;
+      const fallbackDiff =
+        sheet?.dayCalculations?.difference !== undefined
+          ? toNum(sheet.dayCalculations.difference)
+          : fallbackClose - fallbackGrand;
+
+      openingSum = fallbackOpen;
+      closingSum = fallbackClose;
+      grandTotalSum = fallbackGrand;
+      differenceSum = fallbackDiff;
+    } else {
+      const sheetGrand = sheetAvailableCash + onlineTotalSum;
+      const sheetOpen = toNum(
+        sheet?.dayCalculations?.openingBalance ?? sheet?.openingBalance
+      );
+      const sheetClose = toNum(
+        sheet?.dayCalculations?.closingBalance ?? sheet?.closingBalance
+      );
+      if (index === 0) openingSum = sheetOpen;
+      if (index === sortedAsc.length - 1) closingSum = sheetClose;
+      grandTotalSum += sheetGrand;
+      differenceSum += sheetClose - sheetGrand;
+    }
+  });
+
+  if (sortedAsc.length === 1) {
+    const singleDate = normalizeSheetDate(sortedAsc[0]);
+    const singleDoc = singleDate ? reportDocsByDate[singleDate] : null;
+    if (singleDoc) {
+      agg.dayCalculations.source = "BalanceReport";
+      agg.dayCalculations.sourceDate = singleDate;
+    } else if (openingFallback?.sourceDate) {
+      agg.dayCalculations.source = openingFallback.source || "BalanceReport";
+      agg.dayCalculations.sourceDate = openingFallback.sourceDate;
+    }
+  } else if (hasAnyReportDoc) {
+    agg.dayCalculations.source = "BalanceReport";
+    agg.dayCalculations.sourceDate = `${normalizeSheetDate(sortedAsc[0])} to ${normalizeSheetDate(
+      sortedAsc[sortedAsc.length - 1]
+    )}`;
   }
+
+  agg.dayCalculations.openingBalance = openingSum;
+  agg.dayCalculations.closingBalance = closingSum;
+  agg.dayCalculations.grandTotal = grandTotalSum;
+  agg.dayCalculations.difference = differenceSum;
 
   return { data: agg, hasRecords: true };
 };
@@ -310,6 +440,8 @@ export default function Reports() {
   const [toDate, setToDate] = useState(() => today);
   const [showDurationModal, setShowDurationModal] = useState(false);
   const [sheets, setSheets] = useState([]);
+  const [reportDocsByDate, setReportDocsByDate] = useState({});
+  const [openingFallback, setOpeningFallback] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
   const [reportTitle, setReportTitle] = useState(
@@ -373,8 +505,56 @@ export default function Reports() {
           );
 
         setSheets(filtered);
+
+        const datesToLookup =
+          mode === "daily"
+            ? [from]
+            : filtered.map((item) => normalizeSheetDate(item)).filter(Boolean);
+
+        const uniqueDates = [...new Set(datesToLookup)];
+        const reportMap = {};
+
+        await Promise.all(
+          uniqueDates.map(async (d) => {
+            try {
+              const { data: rRes } = await axios.get(
+                `${API_BASE_URL}/reports/${d}`,
+                { params: { _t: Date.now() } }
+              );
+              if (rRes?.data) {
+                reportMap[d] = rRes.data;
+              }
+            } catch {
+              // Ignore missing report docs for individual dates
+            }
+          })
+        );
+
+        setReportDocsByDate(reportMap);
+
+        if (mode === "daily" && !reportMap[from]) {
+          try {
+            const { data: openRes } = await axios.get(
+              `${API_BASE_URL}/reports/opening-balance`,
+              { params: { date: from, prefer: "report", _t: Date.now() } }
+            );
+            setOpeningFallback({
+              openingBalance: toNum(
+                openRes?.data?.openingBalance ?? openRes?.openingBalance ?? 0
+              ),
+              source: openRes?.data?.source || "",
+              sourceDate: openRes?.data?.sourceDate || "",
+            });
+          } catch {
+            setOpeningFallback(null);
+          }
+        } else {
+          setOpeningFallback(null);
+        }
       } catch (err) {
         setSheets([]);
+        setReportDocsByDate({});
+        setOpeningFallback(null);
         setErrorMessage(
           err.response?.data?.message || err.message || "Failed to load DaySheets"
         );
@@ -400,8 +580,8 @@ export default function Reports() {
   }, []);
 
   const { data: reportData, hasRecords } = useMemo(
-    () => aggregateSheets(sheets),
-    [sheets]
+    () => aggregateSheets(sheets, reportDocsByDate, openingFallback),
+    [sheets, reportDocsByDate, openingFallback]
   );
 
   const handleFromDateChange = (e) => {
@@ -474,6 +654,10 @@ export default function Reports() {
         `Online Payments — ${reportData.onlinePayments[k]?.label || k}`,
         reportData.onlinePayments[k]?.value ?? 0,
       ]),
+      ["Opening Balance", reportData.dayCalculations.openingBalance],
+      ["Closing Balance", reportData.dayCalculations.closingBalance],
+      ["Grand Total", reportData.dayCalculations.grandTotal],
+      ["Difference", reportData.dayCalculations.difference],
     ],
     [reportData]
   );
@@ -525,40 +709,109 @@ export default function Reports() {
     setDownloadMenuOpen(false);
   };
 
-  const handleDownloadPdf = () => {
+  const handleDownloadPdf = async () => {
     if (!hasRecords) return;
     setDownloadMenuOpen(false);
+
+    const img = new Image();
+    img.src = "/logo.png";
+    if (!img.complete) {
+      await new Promise((resolve) => {
+        img.onload = resolve;
+        img.onerror = resolve;
+      });
+    }
+
     window.print();
   };
 
   const val = (num) => (hasRecords ? String(num) : "");
+  const calc = reportData.dayCalculations;
 
   return (
     <>
       <style>{`
+        .print-watermark {
+          display: none;
+        }
+        .print-brand-header {
+          display: none;
+        }
+
         @media print {
           @page {
             size: portrait;
             margin: 12mm;
           }
+          html,
           body {
             background: #ffffff !important;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
           }
           body * {
             visibility: hidden;
+          }
+          .print-watermark {
+            display: flex !important;
+            position: fixed;
+            inset: 0;
+            z-index: 0;
+            align-items: center;
+            justify-content: center;
+            pointer-events: none;
+            visibility: visible;
+          }
+          .print-watermark img {
+            width: 340px;
+            max-width: 70vw;
+            height: auto;
+            opacity: 0.20;
+            filter: grayscale(40%) contrast(95%);
+        
+            visibility: visible;
           }
           #printable-daysheet-report,
           #printable-daysheet-report * {
             visibility: visible;
           }
           #printable-daysheet-report {
-            position: static;
+            position: relative;
+            z-index: 1;
             width: 100%;
             border: none !important;
             box-shadow: none !important;
-            background: #ffffff !important;
+            background: transparent !important;
             color: #0f172a !important;
             padding: 0 !important;
+          }
+          .print-brand-header {
+            display: flex !important;
+            align-items: center;
+            gap: 12px;
+            border-bottom: 1.5px solid #334155;
+            padding-bottom: 10px;
+            margin-bottom: 12px;
+          }
+          .print-brand-header img {
+            width: 70px;
+            height: 70px;
+            object-fit: contain;
+          }
+          #printable-daysheet-report .bg-white {
+            background: rgba(255, 255, 255, 0.92) !important;
+          }
+          #printable-day-calculations {
+            break-inside: avoid;
+            page-break-inside: avoid;
+            background: rgba(248, 250, 252, 0.95) !important;
+            border: 1px solid #475569 !important;
+            box-shadow: none !important;
+            margin-top: 16px !important;
+          }
+          #printable-day-calculations h2 {
+            color: #0f172a !important;
+            text-shadow: none !important;
           }
           .no-print {
             display: none !important;
@@ -566,10 +819,15 @@ export default function Reports() {
         }
       `}</style>
 
+      <div className="print-watermark" aria-hidden="true">
+        <img src="/logo.png" alt="" />
+      </div>
+
       <div className="no-print">
         <Topbar
           logoSrc="/logo.png"
           businessDate={dailyDate || getTodayLocalDate()}
+          activeTab="reports"
         />
       </div>
 
@@ -730,11 +988,23 @@ export default function Reports() {
             </div>
           )}
 
-          {/* Same 3-Column Layout as DailEntrySheet.jsx (No Balance Sheet Panel) */}
+          {/* Printable Report: 3-Column Sheet + Day Calculations Below */}
           <div
             id="printable-daysheet-report"
             className="space-y-4 rounded-xs border border-slate-500/80 bg-[#99a3a3] p-4 shadow-md sm:p-5"
           >
+            <div className="print-brand-header">
+              <img src="/logo.png" alt="Laxmi Sri Art & Jewellers" />
+              <div>
+                <p className="text-base font-bold text-slate-950">
+                  Laxmi Sri Art & Jewellers
+                </p>
+                <p className="text-xs font-medium text-slate-700">
+                  {reportTitle}
+                </p>
+              </div>
+            </div>
+
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-500/60 pb-2">
               <h1 className="text-sm font-bold tracking-wide text-sky-950">
                 {reportTitle}
@@ -749,7 +1019,7 @@ export default function Reports() {
             </div>
 
             <div className="grid grid-cols-1 gap-6 sm:grid-cols-3 sm:gap-x-8">
-              {/* Column 1: Available Cash, Payments In, Wholse Sales, Retail Sales, Credit Sales, Goods Return */}
+              {/* Column 1 */}
               <div className="space-y-3.5">
                 <ReportSectionGroup
                   title="Available Cash"
@@ -867,7 +1137,7 @@ export default function Reports() {
                 </ReportSectionGroup>
               </div>
 
-              {/* Column 2: Payments Out, Expense, Rent */}
+              {/* Column 2 */}
               <div className="space-y-3.5">
                 <ReportSectionGroup
                   title="Payments Out"
@@ -984,7 +1254,7 @@ export default function Reports() {
                 </ReportSectionGroup>
               </div>
 
-              {/* Column 3: Owners, Online Payments */}
+              {/* Column 3 */}
               <div className="space-y-5">
                 <ReportSectionGroup
                   title="Owners"
@@ -1030,6 +1300,84 @@ export default function Reports() {
                   })}
                 </ReportSectionGroup>
               </div>
+            </div>
+
+            {/* Day Calculations Below Daily EntrySheet (Included in Print) */}
+            <div
+              id="printable-day-calculations"
+              className="mt-4 space-y-3 rounded-xs border border-slate-500/80 bg-[#889494]/90 p-4 text-slate-950 shadow-md"
+            >
+              <h2 className="border-b border-slate-500/60 pb-1.5 text-center text-sm font-bold tracking-wide text-white drop-shadow-xs">
+                Day Calculations
+              </h2>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <p className="flex items-center justify-between gap-2 rounded-xs border border-slate-500/40 bg-[#d5dce2]/90 px-3 py-1.5 text-[13px] shadow-inner">
+                  <span className="font-semibold text-sky-950">
+                    OPENING BALENCE:
+                  </span>
+                  <span className="font-semibold text-slate-950 tabular-nums">
+                    {isLoading
+                      ? "..."
+                      : hasRecords || openingFallback
+                        ? String(calc.openingBalance)
+                        : "—"}
+                  </span>
+                </p>
+
+                <p className="flex items-center justify-between gap-2 rounded-xs border border-slate-500/40 bg-[#d5dce2]/90 px-3 py-1.5 text-[13px] shadow-inner">
+                  <span className="font-semibold text-sky-950">
+                    CLOSING BALENCE:
+                  </span>
+                  <span className="font-semibold text-emerald-950 tabular-nums">
+                    {isLoading
+                      ? "..."
+                      : hasRecords
+                        ? String(calc.closingBalance)
+                        : "—"}
+                  </span>
+                </p>
+
+                <p className="flex items-center justify-between gap-2 rounded-xs border border-slate-500/40 bg-[#d5dce2]/90 px-3 py-1.5 text-[13px] shadow-inner">
+                  <span className="font-semibold text-sky-950">
+                    GRAND TOTAL:
+                  </span>
+                  <span className="font-semibold text-indigo-950 tabular-nums">
+                    {isLoading
+                      ? "..."
+                      : hasRecords
+                        ? String(calc.grandTotal)
+                        : "—"}
+                  </span>
+                </p>
+
+                <p className="flex items-center justify-between gap-2 rounded-xs border border-slate-500/40 bg-[#d5dce2]/90 px-3 py-1.5 text-[13px] shadow-inner">
+                  <span className="font-semibold text-sky-950">
+                    DIFFERNECE:
+                  </span>
+                  <span
+                    className={`font-bold tabular-nums ${
+                      !hasRecords
+                        ? "text-slate-950"
+                        : calc.difference === 0
+                          ? "text-emerald-950"
+                          : "text-rose-950"
+                    }`}
+                  >
+                    {isLoading
+                      ? "..."
+                      : hasRecords
+                        ? String(calc.difference)
+                        : "—"}
+                  </span>
+                </p>
+              </div>
+
+              {calc.sourceDate && (
+                <p className="px-1 text-[11px] font-medium text-slate-900">
+                  Source: {calc.sourceDate} ({calc.source})
+                </p>
+              )}
             </div>
           </div>
         </div>

@@ -763,12 +763,11 @@ export default function Reports() {
             visibility: visible;
           }
           .print-watermark img {
-            width: 340px;
-            max-width: 70vw;
+            width: 320px;
+            max-width: 65vw;
             height: auto;
-            opacity: 0.20;
-            filter: grayscale(40%) contrast(95%);
-        
+            opacity: 0.06;
+            filter: grayscale(100%) contrast(85%);
             visibility: visible;
           }
           #printable-daysheet-report,
@@ -777,11 +776,11 @@ export default function Reports() {
           }
           #printable-daysheet-report {
             position: relative;
-            z-index: 1;
+            z-index: 2;
             width: 100%;
             border: none !important;
             box-shadow: none !important;
-            background: transparent !important;
+            background: #ffffff !important;
             color: #0f172a !important;
             padding: 0 !important;
           }
@@ -792,6 +791,7 @@ export default function Reports() {
             border-bottom: 1.5px solid #334155;
             padding-bottom: 10px;
             margin-bottom: 12px;
+            background: #ffffff !important;
           }
           .print-brand-header img {
             width: 70px;
@@ -799,15 +799,18 @@ export default function Reports() {
             object-fit: contain;
           }
           #printable-daysheet-report .bg-white {
-            background: rgba(255, 255, 255, 0.92) !important;
+            background: #ffffff !important;
           }
           #printable-day-calculations {
             break-inside: avoid;
             page-break-inside: avoid;
-            background: rgba(248, 250, 252, 0.95) !important;
+            background: #f1f5f9 !important;
             border: 1px solid #475569 !important;
             box-shadow: none !important;
             margin-top: 16px !important;
+          }
+          #printable-day-calculations .bg-\\[\\#d5dce2\\]\\/90 {
+            background: #ffffff !important;
           }
           #printable-day-calculations h2 {
             color: #0f172a !important;

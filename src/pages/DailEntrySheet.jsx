@@ -217,6 +217,39 @@ const buildNextDayStaffMap = (prevSheet, currentDateStr) => {
   return nextMap;
 };
 
+const buildNextDayDenomination = (prevSheet) => {
+  if (!prevSheet || typeof prevSheet !== "object") return null;
+
+  const prevDenom = prevSheet.denomination;
+  if (prevDenom && typeof prevDenom === "object") {
+    const breakdown = Array.isArray(prevDenom.breakdown)
+      ? prevDenom.breakdown.map((row) => ({ ...row }))
+      : [];
+    const grandTotal =
+      prevDenom.grandTotal !== undefined && prevDenom.grandTotal !== null
+        ? toNum(prevDenom.grandTotal)
+        : breakdown.reduce(
+            (sum, row) => sum + toNum(row?.subtotal ?? row?.amount),
+            0
+          );
+
+    if (breakdown.length > 0 || grandTotal > 0) {
+      return {
+        ...prevDenom,
+        breakdown,
+        grandTotal,
+      };
+    }
+  }
+
+  if (prevSheet.availableCash !== undefined && prevSheet.availableCash !== null) {
+    const amt = toNum(prevSheet.availableCash);
+    return amt > 0 ? { grandTotal: amt, breakdown: [] } : null;
+  }
+
+  return null;
+};
+
 const computeOnlinePaymentsTotal = (staffPaymentsMap = {}) =>
   STAFF_KEYS.reduce((sum, key, idx) => {
     const normalized = normalizeStaffEntry(staffPaymentsMap[key], idx);
@@ -448,8 +481,10 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
               );
               const prevSheet = prevRes?.data || prevRes?.sheet || prevRes;
               setStaffPaymentsMap(buildNextDayStaffMap(prevSheet, dateStr));
+              setDenominationData(buildNextDayDenomination(prevSheet));
             } catch {
               setStaffPaymentsMap(createEmptyStaffMap());
+              setDenominationData(null);
             }
           }
 
@@ -812,7 +847,11 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
 
   return (
     <>
-      <Topbar logoSrc="/logo.png" businessDate={form.selectedDate} />
+      <Topbar
+        logoSrc="/logo.png"
+        businessDate={form.selectedDate}
+        activeTab="entries"
+      />
 
       <div className="min-h-screen w-full overflow-x-clip text-slate-900">
         <div className="mx-0 w-full max-w-none rounded-sm border border-slate-500/70 bg-[#99a3a3] p-3 text-slate-900 shadow-md sm:p-5">

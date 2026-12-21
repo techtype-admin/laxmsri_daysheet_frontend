@@ -111,6 +111,7 @@ const computeRotatedStaffFromMonthSheets = (sheets, targetDate, activeKey) => {
 function PaymentColumn({
   title,
   items,
+  isLocked = false,
   onAddRow,
   onChangeRow,
   onRemoveRow,
@@ -123,9 +124,10 @@ function PaymentColumn({
           <h4 className="text-[13px] font-bold text-slate-900">{title}</h4>
           <button
             type="button"
+            disabled={isLocked}
             onClick={onAddRow}
             title={`Add ${title} row`}
-            className="flex h-6 w-6 items-center justify-center rounded-xs border border-slate-500 bg-[#d5dce2] text-[14px] font-bold text-slate-900 shadow-2xs transition hover:bg-[#e3e9ee] active:translate-y-px"
+            className="flex h-6 w-6 items-center justify-center rounded-xs border border-slate-500 bg-[#d5dce2] text-[14px] font-bold text-slate-900 shadow-2xs transition hover:bg-[#e3e9ee] active:translate-y-px disabled:cursor-not-allowed disabled:opacity-45"
           >
             +
           </button>
@@ -147,22 +149,27 @@ function PaymentColumn({
                 type="text"
                 placeholder="Enter name..."
                 value={row.name}
+                readOnly={isLocked}
+                disabled={isLocked}
                 onChange={(e) => onChangeRow(row.id, "name", e.target.value)}
-                className="col-span-6 h-7 border border-slate-500 bg-white px-2 text-[12px] text-slate-900 focus:border-blue-800 focus:outline-none"
+                className="col-span-6 h-7 border border-slate-500 bg-white px-2 text-[12px] text-slate-900 focus:border-blue-800 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-700"
               />
               <input
                 type="number"
                 step="any"
                 placeholder="0"
                 value={row.amount}
+                readOnly={isLocked}
+                disabled={isLocked}
                 onChange={(e) => onChangeRow(row.id, "amount", e.target.value)}
-                className="col-span-4 h-7 border border-slate-500 bg-white px-2 text-right text-[12px] text-slate-900 focus:border-blue-800 focus:outline-none"
+                className="col-span-4 h-7 border border-slate-500 bg-white px-2 text-right text-[12px] text-slate-900 focus:border-blue-800 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-700"
               />
               <button
                 type="button"
+                disabled={isLocked}
                 onClick={() => onRemoveRow(row.id)}
                 title="Remove row"
-                className="col-span-2 flex h-7 items-center justify-center rounded-xs border border-slate-500 bg-[#d5dce2] text-[12px] font-bold text-slate-900 transition hover:bg-[#e3e9ee]"
+                className="col-span-2 flex h-7 items-center justify-center rounded-xs border border-slate-500 bg-[#d5dce2] text-[12px] font-bold text-slate-900 transition hover:bg-[#e3e9ee] disabled:cursor-not-allowed disabled:opacity-45"
               >
                 ✕
               </button>
@@ -191,9 +198,13 @@ export default function StaffOnlinePaymentsModal({
   openingBalance: propOpeningBalance = 0,
   daysheetEndpoint = "/daysheets",
   initialData,
+  isReadOnly = false,
+  readOnly = false,
   onClose,
   onSave,
 }) {
+  const isLocked = Boolean(isReadOnly || readOnly);
+
   const [staffCode, setStaffCode] = useState(staffLabel);
   const [staffName, setStaffName] = useState("");
   const [loadingMeta, setLoadingMeta] = useState(false);
@@ -361,9 +372,10 @@ export default function StaffOnlinePaymentsModal({
   if (!isOpen) return null;
 
   const openingBalance = carriedOpening;
-  const isStaffNameLocked = openingBalance !== 0;
+  const isStaffNameLocked = isLocked || openingBalance !== 0;
 
   const addRow = (setter) => {
+    if (isLocked) return;
     setter((prev) => {
       const nextId =
         prev.length > 0
@@ -374,12 +386,14 @@ export default function StaffOnlinePaymentsModal({
   };
 
   const updateRow = (setter, id, field, value) => {
+    if (isLocked) return;
     setter((prev) =>
       prev.map((r) => (r.id === id ? { ...r, [field]: value } : r))
     );
   };
 
   const removeRow = (setter, id) => {
+    if (isLocked) return;
     setter((prev) => {
       const filtered = prev.filter((r) => r.id !== id);
       return filtered.length > 0 ? filtered : [createRow(1)];
@@ -398,6 +412,10 @@ export default function StaffOnlinePaymentsModal({
   const staffBalance = openingBalance + inGrandTotal - outGrandTotal;
 
   const handleSave = () => {
+    if (isLocked) {
+      onClose?.();
+      return;
+    }
     onSave?.({
       staffCode: staffCode.trim() || staffLabel,
       staffName: staffName.trim(),
@@ -417,10 +435,17 @@ export default function StaffOnlinePaymentsModal({
       <div className="w-full max-w-3xl overflow-hidden rounded-xs border border-slate-600 bg-[#99a3a3] text-slate-900 shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-500/70 bg-[#99a3a3] px-4 py-2.5">
           <div>
-            <h3 className="text-[14px] font-bold text-slate-900">
-              {staffCode || staffLabel} Online Payments
-              {staffName ? ` — ${staffName}` : ""}
-            </h3>
+            <div className="flex items-center gap-2">
+              <h3 className="text-[14px] font-bold text-slate-900">
+                {staffCode || staffLabel} Online Payments
+                {staffName ? ` — ${staffName}` : ""}
+              </h3>
+              {isLocked && (
+                <span className="rounded-xs border border-amber-700/50 bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-amber-900">
+                  Read Only
+                </span>
+              )}
+            </div>
             <p className="text-[11px] font-medium text-slate-800">
               Open: {openingBalance.toLocaleString("en-IN")} | In:{" "}
               {inGrandTotal.toLocaleString("en-IN")} | Out:{" "}
@@ -438,6 +463,12 @@ export default function StaffOnlinePaymentsModal({
           </button>
         </div>
 
+        {isLocked && (
+          <div className="border-b border-amber-800/30 bg-amber-100/90 px-4 py-1.5 text-[11px] font-semibold text-amber-950">
+            Previous day sheet is read-only and cannot be edited.
+          </div>
+        )}
+
         <div className="grid grid-cols-1 gap-3 border-b border-slate-500/50 bg-[#99a3a3] px-4 py-2.5 sm:grid-cols-3">
           <div className="flex items-center gap-2">
             <label
@@ -449,10 +480,12 @@ export default function StaffOnlinePaymentsModal({
             <input
               id="staff-code"
               type="text"
+              readOnly={isLocked}
+              disabled={isLocked}
               value={staffCode}
               onChange={(e) => setStaffCode(e.target.value)}
               placeholder="STAFF 1"
-              className="h-7 w-full border border-slate-500 bg-white px-2 text-[12px] text-slate-900 focus:border-blue-800 focus:outline-none"
+              className="h-7 w-full border border-slate-500 bg-white px-2 text-[12px] text-slate-900 focus:border-blue-800 focus:outline-none disabled:cursor-not-allowed disabled:bg-[#c2c9c9]"
             />
           </div>
 
@@ -467,14 +500,17 @@ export default function StaffOnlinePaymentsModal({
               id="staff-name"
               type="text"
               readOnly={isStaffNameLocked}
+              disabled={isLocked}
               value={staffName}
               onChange={(e) => {
                 if (!isStaffNameLocked) setStaffName(e.target.value);
               }}
               title={
-                isStaffNameLocked
-                  ? "Staff Name is locked while opening balance is not zero"
-                  : "Enter staff name"
+                isLocked
+                  ? "Previous day sheet is read-only"
+                  : openingBalance !== 0
+                    ? "Staff Name is locked while opening balance is not zero"
+                    : "Enter staff name"
               }
               placeholder="Enter staff name..."
               className={`h-7 w-full border px-2 text-[12px] text-slate-900 focus:outline-none ${
@@ -502,6 +538,7 @@ export default function StaffOnlinePaymentsModal({
           <PaymentColumn
             title="In Payments"
             items={inPayments}
+            isLocked={isLocked}
             onAddRow={() => addRow(setInPayments)}
             onChangeRow={(id, field, val) =>
               updateRow(setInPayments, id, field, val)
@@ -513,6 +550,7 @@ export default function StaffOnlinePaymentsModal({
           <PaymentColumn
             title="Out Payments"
             items={outPayments}
+            isLocked={isLocked}
             onAddRow={() => addRow(setOutPayments)}
             onChangeRow={(id, field, val) =>
               updateRow(setOutPayments, id, field, val)
@@ -529,15 +567,17 @@ export default function StaffOnlinePaymentsModal({
               onClick={onClose}
               className="h-8 w-24 rounded-xs border border-slate-500 bg-[#d5dce2] text-[13px] font-medium text-slate-900 shadow-2xs transition hover:bg-[#e3e9ee]"
             >
-              Cancel
+              {isLocked ? "Close" : "Cancel"}
             </button>
-            <button
-              type="button"
-              onClick={handleSave}
-              className="h-8 w-24 rounded-xs border border-slate-600 bg-[#7b9ab3] text-[13px] font-bold text-slate-900 shadow-2xs transition hover:bg-[#8aa8c0]"
-            >
-              Save
-            </button>
+            {!isLocked && (
+              <button
+                type="button"
+                onClick={handleSave}
+                className="h-8 w-24 rounded-xs border border-slate-600 bg-[#7b9ab3] text-[13px] font-bold text-slate-900 shadow-2xs transition hover:bg-[#8aa8c0]"
+              >
+                Save
+              </button>
+            )}
           </div>
         </div>
       </div>

@@ -85,16 +85,37 @@ const createEmptyStaffMap = () => ({
   staff5: null,
 });
 
+const createEmptyCarriedStaffKeys = () => ({
+  staff1: false,
+  staff2: false,
+  staff3: false,
+  staff4: false,
+  staff5: false,
+});
+
 const toNum = (val) => {
   if (val === "" || val === null || val === undefined) return 0;
   const parsed = Number(val);
   return Number.isFinite(parsed) ? parsed : 0;
 };
 
+const getLocalTodayStr = () => {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+};
+
 const getPreviousDateStr = (dateStr) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr || "")) return "";
   const [y, m, d] = dateStr.split("-").map(Number);
   return new Date(Date.UTC(y, m - 1, d - 1)).toISOString().slice(0, 10);
+};
+
+const normalizeSheetDate = (sheet) => {
+  const raw = sheet?.sheetDate || sheet?.fromDate || sheet?.date || "";
+  return raw ? String(raw).slice(0, 10) : "";
 };
 
 const getMonthKey = (dateStr) =>
@@ -187,8 +208,10 @@ const normalizeStaffEntry = (staff, index) => {
 
 const buildNextDayStaffMap = (prevSheet, currentDateStr) => {
   const nextMap = createEmptyStaffMap();
+  const carriedKeys = createEmptyCarriedStaffKeys();
+
   if (!prevSheet?.onlinePayments || typeof prevSheet.onlinePayments !== "object") {
-    return nextMap;
+    return { nextMap, carriedKeys };
   }
 
   const sameMonth =
@@ -211,10 +234,14 @@ const buildNextDayStaffMap = (prevSheet, currentDateStr) => {
       outGrandTotal: 0,
       netTotal: nextOpening,
       staffBalance: nextOpening,
+      isCarriedForward: nextOpening !== 0,
     };
+    if (nextOpening !== 0) {
+      carriedKeys[key] = true;
+    }
   });
 
-  return nextMap;
+  return { nextMap, carriedKeys };
 };
 
 const buildNextDayDenomination = (prevSheet) => {
@@ -229,7 +256,7 @@ const buildNextDayDenomination = (prevSheet) => {
       prevDenom.grandTotal !== undefined && prevDenom.grandTotal !== null
         ? toNum(prevDenom.grandTotal)
         : breakdown.reduce(
-            (sum, row) => sum + toNum(row?.subtotal ?? row?.amount),
+            (sum, row) => sum + toNum(row?.subtotal ?? row?.amount ?? row?.total),
             0
           );
 
@@ -238,13 +265,16 @@ const buildNextDayDenomination = (prevSheet) => {
         ...prevDenom,
         breakdown,
         grandTotal,
+        isCarriedForward: true,
       };
     }
   }
 
   if (prevSheet.availableCash !== undefined && prevSheet.availableCash !== null) {
     const amt = toNum(prevSheet.availableCash);
-    return amt > 0 ? { grandTotal: amt, breakdown: [] } : null;
+    return amt > 0
+      ? { grandTotal: amt, breakdown: [], isCarriedForward: true }
+      : null;
   }
 
   return null;
@@ -289,27 +319,27 @@ const hydrateSheetIntoState = (sheet, dateStr) => {
     const rawStaff = getRawStaffFromSheet(sheet, key, idx);
     const normalized = normalizeStaffEntry(rawStaff, idx);
     if (normalized) {
-      nextStaffMap[key] = normalized;
+      nextStaffMap[key] = { ...normalized, isCarriedForward: false };
     }
   });
 
-  const denomGrandTotal =
-    sheet?.denomination?.grandTotal !== undefined &&
-    sheet?.denomination?.grandTotal !== null &&
-    toNum(sheet.denomination.grandTotal) !== 0
-      ? toNum(sheet.denomination.grandTotal)
-      : sheet?.availableCash !== undefined &&
-          sheet?.availableCash !== null &&
-          toNum(sheet.availableCash) >= 0
-        ? toNum(sheet.availableCash)
-        : 0;
+  const hasDenomObj =
+    sheet?.denomination && typeof sheet.denomination === "object";
+  const denomGrandTotal = hasDenomObj
+    ? toNum(sheet.denomination.grandTotal)
+    : sheet?.availableCash !== undefined && sheet?.availableCash !== null
+      ? toNum(sheet.availableCash)
+      : 0;
 
-  const denom =
-    sheet?.denomination && typeof sheet.denomination === "object"
-      ? { ...sheet.denomination, grandTotal: denomGrandTotal }
-      : denomGrandTotal > 0
-        ? { grandTotal: denomGrandTotal, breakdown: [] }
-        : null;
+  const denom = hasDenomObj
+    ? {
+        ...sheet.denomination,
+        grandTotal: denomGrandTotal,
+        isCarriedForward: false,
+      }
+    : denomGrandTotal > 0
+      ? { grandTotal: denomGrandTotal, breakdown: [], isCarriedForward: false }
+      : null;
 
   return {
     nextForm,
@@ -390,10 +420,13 @@ function SectionGroup({
 export default function DailyEntrySheet({ onSave, onClear, onView }) {
   const [form, setForm] = useState(createInitialFormState);
   const [itemEntriesMap, setItemEntriesMap] = useState(INITIAL_ITEM_ENTRIES);
+  const [, setCarriedEntryKeys] = useState({});
   const [activeModal, setActiveModal] = useState(null);
   const [showDenominationModal, setShowDenominationModal] = useState(false);
   const [denominationData, setDenominationData] = useState(null);
+  const [, setIsCarriedDenomination] = useState(false);
   const [staffPaymentsMap, setStaffPaymentsMap] = useState(createEmptyStaffMap);
+  const [, setCarriedStaffKeys] = useState(createEmptyCarriedStaffKeys);
   const [activeStaffKey, setActiveStaffKey] = useState(null);
   const [openingBalance, setOpeningBalance] = useState(null);
   const [openingMeta, setOpeningMeta] = useState(null);
@@ -401,6 +434,11 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
   const [isLoadingOpening, setIsLoadingOpening] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState(null);
+
+  const todayStr = getLocalTodayStr();
+  const isPastSheetDate = Boolean(
+    form.selectedDate && form.selectedDate < todayStr
+  );
 
   const fetchOpeningBalanceForDate = useCallback(async (selectedDate) => {
     if (!selectedDate) {
@@ -432,6 +470,39 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
     }
   }, []);
 
+  const findLatestPriorSheet = useCallback(async (dateStr) => {
+    const prevDate = getPreviousDateStr(dateStr);
+    if (prevDate) {
+      try {
+        const { data: prevRes } = await axios.get(
+          `${API_BASE_URL}/daysheets/${prevDate}`
+        );
+        const prevSheet = prevRes?.data || prevRes?.sheet || prevRes;
+        if (prevSheet && normalizeSheetDate(prevSheet)) return prevSheet;
+      } catch {
+        // Fall through to multi-day range lookup
+      }
+    }
+
+    try {
+      const { data: listRes } = await axios.get(`${API_BASE_URL}/daysheets`, {
+        params: { to: prevDate || dateStr, _t: Date.now() },
+      });
+      const list = Array.isArray(listRes?.data) ? listRes.data : [];
+      const prior = list
+        .filter((item) => {
+          const d = normalizeSheetDate(item);
+          return d && d < dateStr;
+        })
+        .sort((a, b) =>
+          normalizeSheetDate(b).localeCompare(normalizeSheetDate(a))
+        );
+      return prior[0] || null;
+    } catch {
+      return null;
+    }
+  }, []);
+
   const loadSheetByDate = useCallback(
     async (dateStr, { showNotFoundMessage = false } = {}) => {
       if (!dateStr) return;
@@ -451,8 +522,11 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
 
         setForm(hydrated.nextForm);
         setItemEntriesMap(hydrated.nextEntries);
+        setCarriedEntryKeys({});
         setDenominationData(hydrated.nextDenomination);
+        setIsCarriedDenomination(false);
         setStaffPaymentsMap(hydrated.nextStaffMap);
+        setCarriedStaffKeys(createEmptyCarriedStaffKeys());
 
         if (carried?.meta?.source && carried.meta.source !== "default") {
           setOpeningBalance(carried.amount);
@@ -467,25 +541,26 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
         setLoadedSheetDate("");
         setForm({ ...createInitialFormState(), selectedDate: dateStr });
         setItemEntriesMap(INITIAL_ITEM_ENTRIES);
+        setCarriedEntryKeys({});
         setDenominationData(null);
+        setIsCarriedDenomination(false);
         setStaffPaymentsMap(createEmptyStaffMap());
+        setCarriedStaffKeys(createEmptyCarriedStaffKeys());
 
         const carried = await carriedPromise;
 
         if (err?.response?.status === 404) {
-          const prevDate = getPreviousDateStr(dateStr);
-          if (prevDate) {
-            try {
-              const { data: prevRes } = await axios.get(
-                `${API_BASE_URL}/daysheets/${prevDate}`
-              );
-              const prevSheet = prevRes?.data || prevRes?.sheet || prevRes;
-              setStaffPaymentsMap(buildNextDayStaffMap(prevSheet, dateStr));
-              setDenominationData(buildNextDayDenomination(prevSheet));
-            } catch {
-              setStaffPaymentsMap(createEmptyStaffMap());
-              setDenominationData(null);
-            }
+          const prevSheet = await findLatestPriorSheet(dateStr);
+          if (prevSheet) {
+            const { nextMap, carriedKeys } = buildNextDayStaffMap(
+              prevSheet,
+              dateStr
+            );
+            const nextDenom = buildNextDayDenomination(prevSheet);
+            setStaffPaymentsMap(nextMap);
+            setCarriedStaffKeys(carriedKeys);
+            setDenominationData(nextDenom);
+            setIsCarriedDenomination(Boolean(nextDenom));
           }
 
           if (showNotFoundMessage) {
@@ -508,7 +583,7 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
         setIsLoadingOpening(false);
       }
     },
-    [fetchOpeningBalanceForDate, onView]
+    [fetchOpeningBalanceForDate, findLatestPriorSheet, onView]
   );
 
   const openItemModal = (section, field, title) => {
@@ -516,13 +591,17 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
   };
 
   const handleSaveItemEntries = (newEntries, totalAmount) => {
-    if (!activeModal) return;
+    if (isPastSheetDate || !activeModal) {
+      setActiveModal(null);
+      return;
+    }
     const { key, section, field } = activeModal;
     const rows = Array.isArray(newEntries) ? newEntries : [];
     const total =
       totalAmount !== undefined && totalAmount !== null ? String(totalAmount) : "";
 
     setItemEntriesMap((prev) => ({ ...prev, [key]: rows }));
+    setCarriedEntryKeys((prev) => ({ ...prev, [key]: false }));
     setForm((prev) => ({
       ...prev,
       [section]: { ...prev[section], [field]: total },
@@ -532,20 +611,31 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
   };
 
   const handleSaveDenomination = (data) => {
-    setDenominationData(data || null);
+    if (isPastSheetDate) {
+      setShowDenominationModal(false);
+      return;
+    }
+    setDenominationData(data ? { ...data, isCarriedForward: false } : null);
+    setIsCarriedDenomination(false);
     setSaveStatus(null);
     setShowDenominationModal(false);
   };
 
   const handleSaveStaffPayment = (payload) => {
-    if (!activeStaffKey) return;
+    if (isPastSheetDate || !activeStaffKey) {
+      setActiveStaffKey(null);
+      return;
+    }
     const idx = STAFF_KEYS.indexOf(activeStaffKey);
     const nextStaff = normalizeStaffEntry(payload, idx >= 0 ? idx : 0);
 
     setStaffPaymentsMap((prev) => ({
       ...prev,
-      [activeStaffKey]: nextStaff,
+      [activeStaffKey]: nextStaff
+        ? { ...nextStaff, isCarriedForward: false }
+        : null,
     }));
+    setCarriedStaffKeys((prev) => ({ ...prev, [activeStaffKey]: false }));
 
     if (
       openingBalance === null &&
@@ -562,8 +652,11 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
   const handleClear = () => {
     setForm(createInitialFormState());
     setItemEntriesMap(INITIAL_ITEM_ENTRIES);
+    setCarriedEntryKeys({});
     setDenominationData(null);
+    setIsCarriedDenomination(false);
     setStaffPaymentsMap(createEmptyStaffMap());
+    setCarriedStaffKeys(createEmptyCarriedStaffKeys());
     setOpeningBalance(null);
     setOpeningMeta(null);
     setLoadedSheetDate("");
@@ -575,8 +668,11 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
     const nextDate = e.target.value;
     setForm({ ...createInitialFormState(), selectedDate: nextDate });
     setItemEntriesMap(INITIAL_ITEM_ENTRIES);
+    setCarriedEntryKeys({});
     setDenominationData(null);
+    setIsCarriedDenomination(false);
     setStaffPaymentsMap(createEmptyStaffMap());
+    setCarriedStaffKeys(createEmptyCarriedStaffKeys());
     setLoadedSheetDate("");
     setSaveStatus(null);
     if (!nextDate) {
@@ -624,6 +720,14 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
       setSaveStatus({
         type: "error",
         message: "Please select a Date before saving.",
+      });
+      return;
+    }
+
+    if (isPastSheetDate) {
+      setSaveStatus({
+        type: "error",
+        message: `Past DaySheet (${form.selectedDate}) is read-only and cannot be modified.`,
       });
       return;
     }
@@ -772,6 +876,9 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
       }
 
       setLoadedSheetDate(form.selectedDate);
+      setIsCarriedDenomination(false);
+      setCarriedEntryKeys({});
+      setCarriedStaffKeys(createEmptyCarriedStaffKeys());
       setSaveStatus(
         reportSyncFailed
           ? {
@@ -1282,7 +1389,7 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
                 <div className="flex flex-wrap items-center gap-3 pt-2">
                   <button
                     type="button"
-                    disabled={isSaving}
+                    disabled={isSaving || isPastSheetDate}
                     onClick={handleSave}
                     className="h-8 w-20 rounded-xs border border-sky-800 bg-[#d5dce2] text-[13px] font-semibold text-sky-950 shadow-xs transition hover:border-sky-900 hover:bg-[#e3e9ee] active:translate-y-px disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky-800"
                   >
@@ -1337,6 +1444,11 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
                   {loadedSheetDate && (
                     <p className="text-[11px] font-medium text-sky-950">
                       Loaded saved sheet: {loadedSheetDate}
+                    </p>
+                  )}
+                  {isPastSheetDate && (
+                    <p className="text-[11px] font-semibold text-rose-900">
+                      Read-only mode: previous day sheet
                     </p>
                   )}
                 </div>
@@ -1397,6 +1509,7 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
         isOpen={Boolean(activeModal)}
         title={activeModal?.title}
         entries={activeModal ? itemEntriesMap[activeModal.key] || [] : []}
+        isReadOnly={isPastSheetDate}
         onClose={() => setActiveModal(null)}
         onSave={handleSaveItemEntries}
       />
@@ -1404,6 +1517,8 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
       <DenominationModal
         isOpen={showDenominationModal}
         initialData={denominationData}
+        isReadOnly={isPastSheetDate}
+        allowUnlock={false}
         onClose={() => setShowDenominationModal(false)}
         onSave={handleSaveDenomination}
       />
@@ -1419,6 +1534,7 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
         sheetDate={form.selectedDate}
         openingBalance={openingBalance ?? 0}
         initialData={activeStaffKey ? staffPaymentsMap[activeStaffKey] : null}
+        isReadOnly={isPastSheetDate}
         onClose={() => setActiveStaffKey(null)}
         onSave={handleSaveStaffPayment}
       />

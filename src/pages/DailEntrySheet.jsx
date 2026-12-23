@@ -9,6 +9,8 @@ const API_BASE_URL =
   import.meta.env.VITE_API_URL || "http://localhost:3000/api";
 
 const STAFF_KEYS = ["staff1", "staff2", "staff3", "staff4", "staff5"];
+const EDITABLE_PAST_DAYS = 2;
+const BUSINESS_TIME_ZONE = "Asia/Kolkata";
 
 const SHEET_SECTIONS = [
   ["cashPaymentsIn", ["cash", "bank"]],
@@ -99,8 +101,22 @@ const toNum = (val) => {
   return Number.isFinite(parsed) ? parsed : 0;
 };
 
-const getLocalTodayStr = () => {
+const getLocalTodayStr = (timeZone = BUSINESS_TIME_ZONE) => {
   const now = new Date();
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(now);
+    const y = parts.find((p) => p.type === "year")?.value;
+    const m = parts.find((p) => p.type === "month")?.value;
+    const d = parts.find((p) => p.type === "day")?.value;
+    if (y && m && d) return `${y}-${m}-${d}`;
+  } catch {
+    // Fallback to local clock
+  }
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, "0");
   const d = String(now.getDate()).padStart(2, "0");
@@ -111,6 +127,20 @@ const getPreviousDateStr = (dateStr) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr || "")) return "";
   const [y, m, d] = dateStr.split("-").map(Number);
   return new Date(Date.UTC(y, m - 1, d - 1)).toISOString().slice(0, 10);
+};
+
+const getDayAgeFromToday = (dateStr, todayStr) => {
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(dateStr || "") ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(todayStr || "")
+  ) {
+    return Infinity;
+  }
+  const [ty, tm, td] = todayStr.split("-").map(Number);
+  const [sy, sm, sd] = dateStr.split("-").map(Number);
+  const todayUtc = Date.UTC(ty, tm - 1, td);
+  const sheetUtc = Date.UTC(sy, sm - 1, sd);
+  return Math.floor((todayUtc - sheetUtc) / 86400000);
 };
 
 const normalizeSheetDate = (sheet) => {
@@ -436,8 +466,17 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
   const [saveStatus, setSaveStatus] = useState(null);
 
   const todayStr = getLocalTodayStr();
+  const dayAge = form.selectedDate
+    ? getDayAgeFromToday(form.selectedDate, todayStr)
+    : 0;
+  const isFutureDate = Boolean(form.selectedDate && form.selectedDate > todayStr);
   const isPastSheetDate = Boolean(
     form.selectedDate && form.selectedDate < todayStr
+  );
+  const isEditablePastDate =
+    isPastSheetDate && dayAge >= 1 && dayAge <= EDITABLE_PAST_DAYS;
+  const isSheetReadOnly = Boolean(
+    form.selectedDate && (isFutureDate || dayAge > EDITABLE_PAST_DAYS)
   );
 
   const fetchOpeningBalanceForDate = useCallback(async (selectedDate) => {
@@ -591,7 +630,7 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
   };
 
   const handleSaveItemEntries = (newEntries, totalAmount) => {
-    if (isPastSheetDate || !activeModal) {
+    if (isSheetReadOnly || !activeModal) {
       setActiveModal(null);
       return;
     }
@@ -611,7 +650,7 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
   };
 
   const handleSaveDenomination = (data) => {
-    if (isPastSheetDate) {
+    if (isSheetReadOnly) {
       setShowDenominationModal(false);
       return;
     }
@@ -622,7 +661,7 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
   };
 
   const handleSaveStaffPayment = (payload) => {
-    if (isPastSheetDate || !activeStaffKey) {
+    if (isSheetReadOnly || !activeStaffKey) {
       setActiveStaffKey(null);
       return;
     }
@@ -724,10 +763,12 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
       return;
     }
 
-    if (isPastSheetDate) {
+    if (isSheetReadOnly) {
       setSaveStatus({
         type: "error",
-        message: `Past DaySheet (${form.selectedDate}) is read-only and cannot be modified.`,
+        message: isFutureDate
+          ? `Future DaySheet (${form.selectedDate}) cannot be saved.`
+          : `Only today and the last ${EDITABLE_PAST_DAYS} days can be edited. ${form.selectedDate} is locked.`,
       });
       return;
     }
@@ -1389,7 +1430,7 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
                 <div className="flex flex-wrap items-center gap-3 pt-2">
                   <button
                     type="button"
-                    disabled={isSaving || isPastSheetDate}
+                    disabled={isSaving || isSheetReadOnly}
                     onClick={handleSave}
                     className="h-8 w-20 rounded-xs border border-sky-800 bg-[#d5dce2] text-[13px] font-semibold text-sky-950 shadow-xs transition hover:border-sky-900 hover:bg-[#e3e9ee] active:translate-y-px disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky-800"
                   >
@@ -1446,9 +1487,17 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
                       Loaded saved sheet: {loadedSheetDate}
                     </p>
                   )}
-                  {isPastSheetDate && (
+                  {isEditablePastDate && (
+                    <p className="text-[11px] font-semibold text-amber-950">
+                      Late edit allowed ({dayAge}d ago — within last{" "}
+                      {EDITABLE_PAST_DAYS} days)
+                    </p>
+                  )}
+                  {isSheetReadOnly && (
                     <p className="text-[11px] font-semibold text-rose-900">
-                      Read-only mode: previous day sheet
+                      {isFutureDate
+                        ? "Read-only mode: future date"
+                        : `Read-only mode: only today and last ${EDITABLE_PAST_DAYS} days are editable`}
                     </p>
                   )}
                 </div>
@@ -1509,7 +1558,10 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
         isOpen={Boolean(activeModal)}
         title={activeModal?.title}
         entries={activeModal ? itemEntriesMap[activeModal.key] || [] : []}
-        isReadOnly={isPastSheetDate}
+        entryDate={form.selectedDate}
+        editablePastDays={EDITABLE_PAST_DAYS}
+        timeZone={BUSINESS_TIME_ZONE}
+        isReadOnly={isSheetReadOnly}
         onClose={() => setActiveModal(null)}
         onSave={handleSaveItemEntries}
       />
@@ -1517,8 +1569,11 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
       <DenominationModal
         isOpen={showDenominationModal}
         initialData={denominationData}
-        isReadOnly={isPastSheetDate}
-        allowUnlock={false}
+        entryDate={form.selectedDate}
+        editablePastDays={EDITABLE_PAST_DAYS}
+        timeZone={BUSINESS_TIME_ZONE}
+        isReadOnly={isSheetReadOnly}
+        allowUnlock={isEditablePastDate}
         onClose={() => setShowDenominationModal(false)}
         onSave={handleSaveDenomination}
       />
@@ -1532,9 +1587,11 @@ export default function DailyEntrySheet({ onSave, onClear, onView }) {
             : "STAFF 1"
         }
         sheetDate={form.selectedDate}
+        editablePastDays={EDITABLE_PAST_DAYS}
+        timeZone={BUSINESS_TIME_ZONE}
         openingBalance={openingBalance ?? 0}
         initialData={activeStaffKey ? staffPaymentsMap[activeStaffKey] : null}
-        isReadOnly={isPastSheetDate}
+        isReadOnly={isSheetReadOnly}
         onClose={() => setActiveStaffKey(null)}
         onSave={handleSaveStaffPayment}
       />

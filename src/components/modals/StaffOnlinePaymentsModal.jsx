@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 
 const STAFF_KEYS = ["staff1", "staff2", "staff3", "staff4", "staff5"];
@@ -17,14 +17,14 @@ const toNum = (val) => {
 
 const API = import.meta.env.VITE_API_URL || "http://localhost:3000/api";
 
-const getISTDateString = (input) => {
+const getISTDateString = (input, timeZone = "Asia/Kolkata") => {
   if (typeof input === "string" && /^\d{4}-\d{2}-\d{2}$/.test(input.trim())) {
     return input.trim();
   }
   const dateObj = input ? new Date(input) : new Date();
   if (Number.isNaN(dateObj.getTime())) return "";
   return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Kolkata",
+    timeZone,
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -34,6 +34,20 @@ const getISTDateString = (input) => {
 const normalizeDateStr = (raw) => {
   if (!raw) return "";
   return String(raw).slice(0, 10);
+};
+
+const getDayAge = (todayKey, targetKey) => {
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(todayKey || "") ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(targetKey || "")
+  ) {
+    return 0;
+  }
+  const [ty, tm, td] = todayKey.split("-").map(Number);
+  const [sy, sm, sd] = targetKey.split("-").map(Number);
+  return Math.floor(
+    (Date.UTC(ty, tm - 1, td) - Date.UTC(sy, sm - 1, sd)) / 86400000
+  );
 };
 
 const getMonthKey = (dateStr) => {
@@ -200,10 +214,59 @@ export default function StaffOnlinePaymentsModal({
   initialData,
   isReadOnly = false,
   readOnly = false,
+  editablePastDays = 2,
+  timeZone = "Asia/Kolkata",
   onClose,
   onSave,
 }) {
-  const isLocked = Boolean(isReadOnly || readOnly);
+  const { isLocked, isLateEditable, lockMessage, targetKey } = useMemo(() => {
+    const baseReadOnly = Boolean(isReadOnly || readOnly);
+    const todayKey = getISTDateString(new Date(), timeZone);
+    const rawTarget = sheetDate || initialData?.sheetDate || initialData?.fromDate;
+    const normalizedTarget = rawTarget
+      ? getISTDateString(rawTarget, timeZone)
+      : "";
+    const dayAge =
+      todayKey && normalizedTarget
+        ? getDayAge(todayKey, normalizedTarget)
+        : 0;
+    const future = Boolean(
+      todayKey && normalizedTarget && normalizedTarget > todayKey
+    );
+    const past = Boolean(
+      todayKey && normalizedTarget && normalizedTarget < todayKey
+    );
+    const outsideWindow = past && dayAge > editablePastDays;
+    const lateEditable =
+      !baseReadOnly && !future && !outsideWindow && past && dayAge <= editablePastDays;
+    const locked = Boolean(baseReadOnly || future || outsideWindow);
+
+    let message = "";
+    if (locked) {
+      if (future) {
+        message = `Future date (${normalizedTarget}) is read-only and cannot be edited.`;
+      } else if (outsideWindow) {
+        message = `Only today and the last ${editablePastDays} days are editable (${normalizedTarget} is locked).`;
+      } else {
+        message = "This sheet is read-only and cannot be edited.";
+      }
+    }
+
+    return {
+      isLocked: locked,
+      isLateEditable: lateEditable,
+      lockMessage: message,
+      targetKey: normalizedTarget,
+    };
+  }, [
+    editablePastDays,
+    initialData?.fromDate,
+    initialData?.sheetDate,
+    isReadOnly,
+    readOnly,
+    sheetDate,
+    timeZone,
+  ]);
 
   const [staffCode, setStaffCode] = useState(staffLabel);
   const [staffName, setStaffName] = useState("");
@@ -283,7 +346,8 @@ export default function StaffOnlinePaymentsModal({
 
     let cancelled = false;
     const targetDate = getISTDateString(
-      sheetDate || initialData?.sheetDate || initialData?.fromDate || new Date()
+      sheetDate || initialData?.sheetDate || initialData?.fromDate || new Date(),
+      timeZone
     );
     const activeKey = resolveStaffKey(
       staffKey || initialData?.staffKey,
@@ -367,6 +431,7 @@ export default function StaffOnlinePaymentsModal({
     initialData?.fromDate,
     initialData?.staffKey,
     initialData?.staffCode,
+    timeZone,
   ]);
 
   if (!isOpen) return null;
@@ -445,6 +510,11 @@ export default function StaffOnlinePaymentsModal({
                   Read Only
                 </span>
               )}
+              {!isLocked && isLateEditable && (
+                <span className="rounded-xs border border-sky-700/50 bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-sky-900">
+                  Late Edit
+                </span>
+              )}
             </div>
             <p className="text-[11px] font-medium text-slate-800">
               Open: {openingBalance.toLocaleString("en-IN")} | In:{" "}
@@ -465,7 +535,14 @@ export default function StaffOnlinePaymentsModal({
 
         {isLocked && (
           <div className="border-b border-amber-800/30 bg-amber-100/90 px-4 py-1.5 text-[11px] font-semibold text-amber-950">
-            Previous day sheet is read-only and cannot be edited.
+            {lockMessage}
+          </div>
+        )}
+
+        {!isLocked && isLateEditable && (
+          <div className="border-b border-sky-700/30 bg-sky-100/90 px-4 py-1.5 text-[11px] font-semibold text-sky-950">
+            Editing past date ({targetKey}) within the last {editablePastDays}{" "}
+            days window.
           </div>
         )}
 
@@ -507,7 +584,7 @@ export default function StaffOnlinePaymentsModal({
               }}
               title={
                 isLocked
-                  ? "Previous day sheet is read-only"
+                  ? lockMessage
                   : openingBalance !== 0
                     ? "Staff Name is locked while opening balance is not zero"
                     : "Enter staff name"

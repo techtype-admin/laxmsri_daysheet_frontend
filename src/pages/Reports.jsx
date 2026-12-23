@@ -80,6 +80,194 @@ const getStaffDisplayValue = (staff) => {
   return opening + inSum - outSum;
 };
 
+const extractEntryItems = (bucket) => {
+  if (!bucket) return [];
+  const candidates = Array.isArray(bucket)
+    ? bucket
+    : Array.isArray(bucket.items)
+      ? bucket.items
+      : Array.isArray(bucket.entries)
+        ? bucket.entries
+        : Array.isArray(bucket.rows)
+          ? bucket.rows
+          : [];
+
+  return candidates
+    .map((item, idx) => {
+      if (typeof item === "number" || typeof item === "string") {
+        const amt = toNum(item);
+        return amt !== 0 ? { id: idx + 1, name: `Entry ${idx + 1}`, amount: amt } : null;
+      }
+      if (!item || typeof item !== "object") return null;
+      const name = String(
+        item.name ?? item.ref ?? item.title ?? item.label ?? item.note ?? ""
+      ).trim();
+      const amount = toNum(item.amount ?? item.value ?? item.total ?? 0);
+      if (!name && amount === 0) return null;
+      return {
+        id: item.id ?? item._id ?? idx + 1,
+        name: name || `Entry ${idx + 1}`,
+        amount,
+      };
+    })
+    .filter(Boolean);
+};
+
+const buildDetailedCardsFromSheets = (sheets = []) => {
+  const sortedAsc = [...(Array.isArray(sheets) ? sheets : [])].sort((a, b) =>
+    normalizeSheetDate(a).localeCompare(normalizeSheetDate(b))
+  );
+
+  return sortedAsc.map((sheet, sheetIdx) => {
+    const dateStr = normalizeSheetDate(sheet) || `Sheet ${sheetIdx + 1}`;
+    const sections = [
+      {
+        title: "Payments In — Cash",
+        total: toNum(sheet?.cashPaymentsIn?.cash?.total),
+        entries: extractEntryItems(sheet?.cashPaymentsIn?.cash),
+      },
+      {
+        title: "Payments In — Bank",
+        total: toNum(sheet?.cashPaymentsIn?.bank?.total),
+        entries: extractEntryItems(sheet?.cashPaymentsIn?.bank),
+      },
+      {
+        title: "Wholesale Sales — Cash",
+        total: toNum(sheet?.wholeSaleSales?.cash?.total),
+        entries: extractEntryItems(sheet?.wholeSaleSales?.cash),
+      },
+      {
+        title: "Wholesale Sales — Bank",
+        total: toNum(sheet?.wholeSaleSales?.bank?.total),
+        entries: extractEntryItems(sheet?.wholeSaleSales?.bank),
+      },
+      {
+        title: "Retail Sales — Cash",
+        total: toNum(sheet?.retailSales?.cash?.total),
+        entries: extractEntryItems(sheet?.retailSales?.cash),
+      },
+      {
+        title: "Retail Sales — Bank",
+        total: toNum(sheet?.retailSales?.bank?.total),
+        entries: extractEntryItems(sheet?.retailSales?.bank),
+      },
+      {
+        title: "Credit Sales — Cash",
+        total: toNum(sheet?.creditSales?.cash?.total),
+        entries: extractEntryItems(sheet?.creditSales?.cash),
+      },
+      {
+        title: "Goods Return — Cash",
+        total: toNum(sheet?.goodsReturn?.cash?.total),
+        entries: extractEntryItems(sheet?.goodsReturn?.cash),
+      },
+      {
+        title: "Payments Out — Cash",
+        total: toNum(sheet?.cashPaymentsOut?.cash?.total),
+        entries: extractEntryItems(sheet?.cashPaymentsOut?.cash),
+      },
+      {
+        title: "Payments Out — Bank",
+        total: toNum(sheet?.cashPaymentsOut?.bank?.total),
+        entries: extractEntryItems(sheet?.cashPaymentsOut?.bank),
+      },
+      {
+        title: "Payments Out — Making",
+        total: toNum(sheet?.cashPaymentsOut?.making?.total),
+        entries: extractEntryItems(sheet?.cashPaymentsOut?.making),
+      },
+      {
+        title: "Payments Out — Cash Purchase",
+        total: toNum(sheet?.cashPaymentsOut?.cashPurchase?.total),
+        entries: extractEntryItems(sheet?.cashPaymentsOut?.cashPurchase),
+      },
+      {
+        title: "Cash Deposit",
+        total: toNum(sheet?.cashDeposit?.cash?.total),
+        entries: extractEntryItems(sheet?.cashDeposit?.cash),
+      },
+      {
+        title: "Expense — General",
+        total: toNum(sheet?.expense?.generalExp?.total),
+        entries: extractEntryItems(sheet?.expense?.generalExp),
+      },
+      {
+        title: "Expense — Parcel",
+        total: toNum(sheet?.expense?.parcelExp?.total),
+        entries: extractEntryItems(sheet?.expense?.parcelExp),
+      },
+      {
+        title: "Expense — GST",
+        total: toNum(sheet?.expense?.gst?.total),
+        entries: extractEntryItems(sheet?.expense?.gst),
+      },
+      {
+        title: "Expense — Employee",
+        total: toNum(sheet?.expense?.employeeExp?.total),
+        entries: extractEntryItems(sheet?.expense?.employeeExp),
+      },
+      {
+        title: "Expense — Other",
+        total: toNum(sheet?.expense?.otherExp?.total),
+        entries: extractEntryItems(sheet?.expense?.otherExp),
+      },
+      {
+        title: "Rent — Cash",
+        total: toNum(sheet?.rent?.cash?.total),
+        entries: extractEntryItems(sheet?.rent?.cash),
+      },
+      {
+        title: "Rent — Bank",
+        total: toNum(sheet?.rent?.bank?.total),
+        entries: extractEntryItems(sheet?.rent?.bank),
+      },
+      {
+        title: "Owners — SL Reddy",
+        total: toNum(sheet?.owners?.slr?.total),
+        entries: extractEntryItems(sheet?.owners?.slr),
+      },
+      {
+        title: "Owners — SS Reddy",
+        total: toNum(sheet?.owners?.ssr?.total),
+        entries: extractEntryItems(sheet?.owners?.ssr),
+      },
+    ];
+
+    const staffCards = STAFF_KEYS.map((key, idx) => {
+      const sObj = sheet?.onlinePayments?.[key] || {};
+      const label =
+        (typeof sObj.staffName === "string" && sObj.staffName.trim()) ||
+        (typeof sObj.staffCode === "string" && sObj.staffCode.trim()) ||
+        `STAFF ${idx + 1}`;
+      const inItems = extractEntryItems(sObj.inPayments);
+      const outItems = extractEntryItems(sObj.outPayments);
+      const opening = toNum(sObj.openingBalance);
+      const balance = getStaffDisplayValue(sObj);
+
+      return {
+        key,
+        label,
+        opening,
+        balance,
+        inItems,
+        outItems,
+      };
+    });
+
+    return {
+      dateStr,
+      sections: sections.filter((s) => s.entries.length > 0 || s.total !== 0),
+      staffCards: staffCards.filter(
+        (sc) =>
+          sc.inItems.length > 0 ||
+          sc.outItems.length > 0 ||
+          sc.opening !== 0 ||
+          sc.balance !== 0
+      ),
+    };
+  });
+};
+
 const createEmptyAggregatedReport = () => {
   const staffSummary = {};
   STAFF_KEYS.forEach((key, idx) => {
@@ -361,10 +549,12 @@ const getRangeForMode = (mode, { dailyDate, monthValue, fromDate, toDate }) => {
   const start = fromDate || getTodayLocalDate();
   const end = toDate || start;
   const [from, to] = start <= end ? [start, end] : [end, start];
+  const labelPrefix =
+    mode === "detailed" ? "Detailed DaySheet Report" : "Duration DaySheet Report";
   return {
     from,
     to,
-    title: `Duration DaySheet Report (${from} to ${to})`,
+    title: `${labelPrefix} (${from} to ${to})`,
   };
 };
 
@@ -450,6 +640,9 @@ export default function Reports() {
   const [downloadMenuOpen, setDownloadMenuOpen] = useState(false);
   const downloadRef = useRef(null);
 
+  const isDurationLike = reportType === "duration" || reportType === "detailed";
+  const isDetailed = reportType === "detailed";
+
   const isValidDuration = useCallback((startStr, endStr) => {
     if (!startStr || !endStr) return false;
     const startBounds = getMonthBounds(startStr);
@@ -467,7 +660,10 @@ export default function Reports() {
       const nextFrom = overrides.fromDate ?? fromDate;
       const nextTo = overrides.toDate ?? toDate;
 
-      if (mode === "duration" && !isValidDuration(nextFrom, nextTo)) {
+      if (
+        (mode === "duration" || mode === "detailed") &&
+        !isValidDuration(nextFrom, nextTo)
+      ) {
         setShowDurationModal(true);
         return;
       }
@@ -584,6 +780,11 @@ export default function Reports() {
     [sheets, reportDocsByDate, openingFallback]
   );
 
+  const detailedCards = useMemo(
+    () => buildDetailedCardsFromSheets(sheets),
+    [sheets]
+  );
+
   const handleFromDateChange = (e) => {
     const nextFrom = e.target.value;
     if (!nextFrom) {
@@ -665,14 +866,77 @@ export default function Reports() {
   const handleDownloadExcel = () => {
     if (!hasRecords) return;
 
-    const rowsHtml = reportRowsForExport
+    const summaryRowsHtml = reportRowsForExport
       .map(
-        ([label, val]) =>
+        ([label, v]) =>
           `<tr><td>${escapeHtml(label)}</td><td style="text-align:right">${escapeHtml(
-            val
+            v
           )}</td></tr>`
       )
       .join("");
+
+    let detailedHtml = "";
+    if (isDetailed) {
+      const entryRows = [];
+      detailedCards.forEach((dayCard) => {
+        dayCard.sections.forEach((sec) => {
+          if (sec.entries.length === 0) {
+            entryRows.push(
+              `<tr><td>${escapeHtml(dayCard.dateStr)}</td><td>${escapeHtml(
+                sec.title
+              )}</td><td>Summary Total</td><td style="text-align:right">${escapeHtml(
+                sec.total
+              )}</td></tr>`
+            );
+          } else {
+            sec.entries.forEach((en) => {
+              entryRows.push(
+                `<tr><td>${escapeHtml(dayCard.dateStr)}</td><td>${escapeHtml(
+                  sec.title
+                )}</td><td>${escapeHtml(en.name)}</td><td style="text-align:right">${escapeHtml(
+                  en.amount
+                )}</td></tr>`
+              );
+            });
+          }
+        });
+        dayCard.staffCards.forEach((sc) => {
+          sc.inItems.forEach((en) => {
+            entryRows.push(
+              `<tr><td>${escapeHtml(dayCard.dateStr)}</td><td>${escapeHtml(
+                sc.label
+              )} — In</td><td>${escapeHtml(en.name)}</td><td style="text-align:right">${escapeHtml(
+                en.amount
+              )}</td></tr>`
+            );
+          });
+          sc.outItems.forEach((en) => {
+            entryRows.push(
+              `<tr><td>${escapeHtml(dayCard.dateStr)}</td><td>${escapeHtml(
+                sc.label
+              )} — Out</td><td>${escapeHtml(en.name)}</td><td style="text-align:right">${escapeHtml(
+                en.amount
+              )}</td></tr>`
+            );
+          });
+        });
+      });
+
+      detailedHtml = `
+        <br/>
+        <table>
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Section</th>
+              <th>Entry / Ref</th>
+              <th>Amount</th>
+            </tr>
+          </thead>
+          <tbody>${entryRows.join("")}</tbody>
+        </table>
+      `;
+    }
 
     const excelHtml = `
       <html xmlns:o="urn:schemas-microsoft-com:office:office"
@@ -689,8 +953,9 @@ export default function Reports() {
         <body>
           <table>
             <thead><tr><th colspan="2">${escapeHtml(reportTitle)}</th></tr></thead>
-            <tbody>${rowsHtml}</tbody>
+            <tbody>${summaryRowsHtml}</tbody>
           </table>
+          ${detailedHtml}
         </body>
       </html>
     `;
@@ -741,7 +1006,7 @@ export default function Reports() {
         @media print {
           @page {
             size: portrait;
-            margin: 12mm;
+            margin: ${isDetailed ? "6mm" : "12mm"};
           }
           html,
           body {
@@ -783,23 +1048,34 @@ export default function Reports() {
             background: #ffffff !important;
             color: #0f172a !important;
             padding: 0 !important;
+            ${
+              isDetailed
+                ? "zoom: 0.62; page-break-after: avoid; break-after: avoid;"
+                : ""
+            }
           }
           .print-brand-header {
             display: flex !important;
             align-items: center;
             gap: 12px;
             border-bottom: 1.5px solid #334155;
-            padding-bottom: 10px;
-            margin-bottom: 12px;
+            padding-bottom: 8px;
+            margin-bottom: 10px;
             background: #ffffff !important;
           }
           .print-brand-header img {
-            width: 70px;
-            height: 70px;
+            width: 56px;
+            height: 56px;
             object-fit: contain;
           }
           #printable-daysheet-report .bg-white {
             background: #ffffff !important;
+          }
+          .detailed-card {
+            break-inside: avoid;
+            page-break-inside: avoid;
+            background: #ffffff !important;
+            box-shadow: none !important;
           }
           #printable-day-calculations {
             break-inside: avoid;
@@ -807,7 +1083,7 @@ export default function Reports() {
             background: #f1f5f9 !important;
             border: 1px solid #475569 !important;
             box-shadow: none !important;
-            margin-top: 16px !important;
+            margin-top: 12px !important;
           }
           #printable-day-calculations .bg-\\[\\#d5dce2\\]\\/90 {
             background: #ffffff !important;
@@ -843,6 +1119,7 @@ export default function Reports() {
                 { id: "daily", label: "Daily Report" },
                 { id: "monthly", label: "Monthly Report" },
                 { id: "duration", label: "Duration" },
+                { id: "detailed", label: "Detailed Report" },
               ].map((tab) => {
                 const active = reportType === tab.id;
                 return (
@@ -899,7 +1176,7 @@ export default function Reports() {
                 </div>
               )}
 
-              {reportType === "duration" && (
+              {isDurationLike && (
                 <div className="flex flex-wrap items-center gap-2">
                   <label
                     htmlFor="report-from-date"
@@ -991,7 +1268,7 @@ export default function Reports() {
             </div>
           )}
 
-          {/* Printable Report: 3-Column Sheet + Day Calculations Below */}
+          {/* Printable Report */}
           <div
             id="printable-daysheet-report"
             className="space-y-4 rounded-xs border border-slate-500/80 bg-[#99a3a3] p-4 shadow-md sm:p-5"
@@ -1021,291 +1298,429 @@ export default function Reports() {
               </span>
             </div>
 
-            <div className="grid grid-cols-1 gap-6 sm:grid-cols-3 sm:gap-x-8">
-              {/* Column 1 */}
-              <div className="space-y-3.5">
-                <ReportSectionGroup
-                  title="Available Cash"
-                  titleColorClass="text-emerald-950 border-emerald-900/30"
-                >
-                  <ReportFieldRow
-                    label="Available Cash"
-                    value={val(reportData.availableCash)}
-                    labelWidthClass="w-24"
-                    inputWidthClass="w-28 sm:w-32"
-                    accentColor="emerald"
-                    valueColorClass="font-semibold text-emerald-950"
-                  />
-                </ReportSectionGroup>
+            {isDetailed ? (
+              <div className="space-y-4">
+                {!hasRecords ? (
+                  <div className="rounded-xs border border-slate-500/60 bg-white/80 p-6 text-center text-sm font-semibold text-slate-700">
+                    No detailed entries found for the selected range.
+                  </div>
+                ) : (
+                  detailedCards.map((dayCard) => (
+                    <div
+                      key={dayCard.dateStr}
+                      className="space-y-3 rounded-xs border border-slate-600/70 bg-[#889494]/60 p-3"
+                    >
+                      <div className="flex items-center justify-between border-b border-slate-600/40 pb-1.5">
+                        <h2 className="text-[13px] font-bold text-sky-950">
+                          Date: {dayCard.dateStr}
+                        </h2>
+                        <span className="text-[11px] font-semibold text-slate-800">
+                          {dayCard.sections.length} Sections •{" "}
+                          {dayCard.staffCards.length} Staff
+                        </span>
+                      </div>
 
-                <ReportSectionGroup
-                  title="Payments In"
-                  titleColorClass="text-sky-950 border-sky-900/25"
-                >
-                  <ReportFieldRow
-                    label="Cash"
-                    value={val(reportData.cashPaymentsIn.cash)}
-                    alignRight
-                    labelWidthClass="w-24"
-                    inputWidthClass="w-28 sm:w-32"
-                    accentColor="sky"
-                    valueColorClass="text-sky-950 font-medium"
-                  />
-                  <ReportFieldRow
-                    label="Bank"
-                    value={val(reportData.cashPaymentsIn.bank)}
-                    alignRight
-                    labelWidthClass="w-24"
-                    inputWidthClass="w-28 sm:w-32"
-                    accentColor="sky"
-                    valueColorClass="text-sky-950 font-medium"
-                  />
-                </ReportSectionGroup>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                        {dayCard.sections.map((sec) => (
+                          <div
+                            key={sec.title}
+                            className="detailed-card flex flex-col justify-between rounded-xs border border-slate-600/70 bg-white p-2.5 shadow-xs"
+                          >
+                            <div>
+                              <div className="mb-1.5 flex items-center justify-between border-b border-slate-300 pb-1">
+                                <h3 className="text-[12px] font-bold text-sky-950">
+                                  {sec.title}
+                                </h3>
+                                <span className="text-[12px] font-bold text-slate-900 tabular-nums">
+                                  {sec.total.toLocaleString("en-IN")}
+                                </span>
+                              </div>
+                              {sec.entries.length > 0 ? (
+                                <ul className="space-y-1 text-[11px]">
+                                  {sec.entries.map((en) => (
+                                    <li
+                                      key={en.id}
+                                      className="flex items-center justify-between gap-2 border-b border-dashed border-slate-200 pb-0.5 last:border-none"
+                                    >
+                                      <span className="truncate text-slate-800">
+                                        {en.name}
+                                      </span>
+                                      <span className="shrink-0 font-semibold text-slate-950 tabular-nums">
+                                        {en.amount.toLocaleString("en-IN")}
+                                      </span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              ) : (
+                                <p className="text-[11px] italic text-slate-500">
+                                  Summary total only
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        ))}
 
-                <ReportSectionGroup
-                  title="Wholse Sales"
-                  titleColorClass="text-sky-950 border-sky-900/25"
-                >
-                  <ReportFieldRow
-                    label="Cash"
-                    value={val(reportData.wholeSaleSales.cash)}
-                    alignRight
-                    labelWidthClass="w-24"
-                    inputWidthClass="w-28 sm:w-32"
-                    accentColor="sky"
-                    valueColorClass="text-sky-950 font-medium"
-                  />
-                  <ReportFieldRow
-                    label="Bank"
-                    value={val(reportData.wholeSaleSales.bank)}
-                    alignRight
-                    labelWidthClass="w-24"
-                    inputWidthClass="w-28 sm:w-32"
-                    accentColor="sky"
-                    valueColorClass="text-sky-950 font-medium"
-                  />
-                </ReportSectionGroup>
+                        {dayCard.staffCards.map((sc) => (
+                          <div
+                            key={sc.key}
+                            className="detailed-card flex flex-col justify-between rounded-xs border border-indigo-700/50 bg-white p-2.5 shadow-xs"
+                          >
+                            <div className="space-y-1.5">
+                              <div className="flex items-center justify-between border-b border-slate-300 pb-1">
+                                <h3 className="text-[12px] font-bold text-indigo-950">
+                                  {sc.label}
+                                </h3>
+                                <span className="text-[12px] font-bold text-indigo-950 tabular-nums">
+                                  Bal: {sc.balance.toLocaleString("en-IN")}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-slate-700">
+                                Opening:{" "}
+                                <span className="font-semibold tabular-nums">
+                                  {sc.opening.toLocaleString("en-IN")}
+                                </span>
+                              </div>
 
-                <ReportSectionGroup
-                  title="Retail Sales"
-                  titleColorClass="text-sky-950 border-sky-900/25"
-                >
-                  <ReportFieldRow
-                    label="Cash"
-                    value={val(reportData.retailSales.cash)}
-                    alignRight
-                    labelWidthClass="w-24"
-                    inputWidthClass="w-28 sm:w-32"
-                    accentColor="sky"
-                    valueColorClass="text-sky-950 font-medium"
-                  />
-                  <ReportFieldRow
-                    label="Bank"
-                    value={val(reportData.retailSales.bank)}
-                    alignRight
-                    labelWidthClass="w-24"
-                    inputWidthClass="w-28 sm:w-32"
-                    accentColor="sky"
-                    valueColorClass="text-sky-950 font-medium"
-                  />
-                </ReportSectionGroup>
+                              {sc.inItems.length > 0 && (
+                                <div>
+                                  <p className="text-[10px] font-bold uppercase text-emerald-900">
+                                    In Payments
+                                  </p>
+                                  <ul className="space-y-0.5 text-[11px]">
+                                    {sc.inItems.map((en) => (
+                                      <li
+                                        key={en.id}
+                                        className="flex justify-between gap-2"
+                                      >
+                                        <span className="truncate text-slate-800">
+                                          {en.name}
+                                        </span>
+                                        <span className="font-semibold text-emerald-950 tabular-nums">
+                                          {en.amount.toLocaleString("en-IN")}
+                                        </span>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                </div>
+                              )}
 
-                <ReportSectionGroup
-                  title="Credit Sales"
-                  titleColorClass="text-sky-950 border-sky-900/25"
-                >
-                  <ReportFieldRow
-                    label="Cash"
-                    value={val(reportData.creditSales.cash)}
-                    alignRight
-                    labelWidthClass="w-24"
-                    inputWidthClass="w-28 sm:w-32"
-                    accentColor="sky"
-                    valueColorClass="text-sky-950 font-medium"
-                  />
-                </ReportSectionGroup>
-
-                <ReportSectionGroup
-                  title="Goods Return"
-                  titleColorClass="text-amber-950 border-amber-900/25"
-                >
-                  <ReportFieldRow
-                    label="Cash"
-                    value={val(reportData.goodsReturn.cash)}
-                    labelWidthClass="w-24"
-                    inputWidthClass="w-28 sm:w-32"
-                    accentColor="rose"
-                    valueColorClass="text-amber-950 font-medium"
-                  />
-                </ReportSectionGroup>
+                              {sc.outItems.length > 0 && (
+                                <div>
+                                  <p className="text-[10px] font-bold uppercase text-rose-900">
+                                    Out Payments
+                                  </p>
+                                  <ul className="space-y-0.5 text-[11px]">
+                                    {sc.outItems.map((en) => (
+                                      <li
+                                        key={en.id}
+                                        className="flex justify-between gap-2"
+                                      >
+                                        <span className="truncate text-slate-800">
+                                          {en.name}
+                                        </span>
+                                        <span className="font-semibold text-rose-950 tabular-nums">
+                                          {en.amount.toLocaleString("en-IN")}
+                                        </span>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))
+                )}
               </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-6 sm:grid-cols-3 sm:gap-x-8">
+                {/* Column 1 */}
+                <div className="space-y-3.5">
+                  <ReportSectionGroup
+                    title="Available Cash"
+                    titleColorClass="text-emerald-950 border-emerald-900/30"
+                  >
+                    <ReportFieldRow
+                      label="Available Cash"
+                      value={val(reportData.availableCash)}
+                      labelWidthClass="w-24"
+                      inputWidthClass="w-28 sm:w-32"
+                      accentColor="emerald"
+                      valueColorClass="font-semibold text-emerald-950"
+                    />
+                  </ReportSectionGroup>
 
-              {/* Column 2 */}
-              <div className="space-y-3.5">
-                <ReportSectionGroup
-                  title="Payments Out"
-                  titleColorClass="text-rose-950 border-rose-900/25"
-                >
-                  <ReportFieldRow
-                    label="Cash"
-                    value={val(reportData.cashPaymentsOut.cash)}
-                    labelWidthClass="w-24 sm:w-28"
-                    inputWidthClass="w-28 sm:w-32"
-                    accentColor="rose"
-                    valueColorClass="text-rose-950 font-medium"
-                  />
-                  <ReportFieldRow
-                    label="Bank"
-                    value={val(reportData.cashPaymentsOut.bank)}
-                    labelWidthClass="w-24 sm:w-28"
-                    inputWidthClass="w-28 sm:w-32"
-                    accentColor="rose"
-                    valueColorClass="text-rose-950 font-medium"
-                  />
-                  <ReportFieldRow
-                    label="Making"
-                    value={val(reportData.cashPaymentsOut.making)}
-                    labelWidthClass="w-24 sm:w-28"
-                    inputWidthClass="w-28 sm:w-32"
-                    accentColor="rose"
-                    valueColorClass="text-rose-950 font-medium"
-                  />
-                  <ReportFieldRow
-                    label="Cash Purchase"
-                    value={val(reportData.cashPaymentsOut.cashPurchase)}
-                    labelWidthClass="w-24 sm:w-28"
-                    inputWidthClass="w-28 sm:w-32"
-                    accentColor="rose"
-                    valueColorClass="text-rose-950 font-medium"
-                  />
-                  <ReportFieldRow
-                    label="Cash Deposit"
-                    value={val(reportData.cashDeposit.cash)}
-                    labelWidthClass="w-24 sm:w-28"
-                    inputWidthClass="w-28 sm:w-32"
-                    accentColor="rose"
-                    valueColorClass="text-rose-950 font-medium"
-                  />
-                </ReportSectionGroup>
+                  <ReportSectionGroup
+                    title="Payments In"
+                    titleColorClass="text-sky-950 border-sky-900/25"
+                  >
+                    <ReportFieldRow
+                      label="Cash"
+                      value={val(reportData.cashPaymentsIn.cash)}
+                      alignRight
+                      labelWidthClass="w-24"
+                      inputWidthClass="w-28 sm:w-32"
+                      accentColor="sky"
+                      valueColorClass="text-sky-950 font-medium"
+                    />
+                    <ReportFieldRow
+                      label="Bank"
+                      value={val(reportData.cashPaymentsIn.bank)}
+                      alignRight
+                      labelWidthClass="w-24"
+                      inputWidthClass="w-28 sm:w-32"
+                      accentColor="sky"
+                      valueColorClass="text-sky-950 font-medium"
+                    />
+                  </ReportSectionGroup>
 
-                <ReportSectionGroup
-                  title="Expense"
-                  titleColorClass="text-rose-950 border-rose-900/25"
-                >
-                  <ReportFieldRow
-                    label="General Exp"
-                    value={val(reportData.expense.generalExp)}
-                    labelWidthClass="w-24 sm:w-28"
-                    inputWidthClass="w-28 sm:w-32"
-                    accentColor="rose"
-                    valueColorClass="text-rose-950 font-medium"
-                  />
-                  <ReportFieldRow
-                    label="Parcel Exp"
-                    value={val(reportData.expense.parcelExp)}
-                    labelWidthClass="w-24 sm:w-28"
-                    inputWidthClass="w-28 sm:w-32"
-                    accentColor="rose"
-                    valueColorClass="text-rose-950 font-medium"
-                  />
-                  <ReportFieldRow
-                    label="GST"
-                    value={val(reportData.expense.gst)}
-                    labelWidthClass="w-24 sm:w-28"
-                    inputWidthClass="w-28 sm:w-32"
-                    accentColor="rose"
-                    valueColorClass="text-rose-950 font-medium"
-                  />
-                  <ReportFieldRow
-                    label="Employee Exp"
-                    value={val(reportData.expense.employeeExp)}
-                    labelWidthClass="w-24 sm:w-28"
-                    inputWidthClass="w-28 sm:w-32"
-                    accentColor="rose"
-                    valueColorClass="text-rose-950 font-medium"
-                  />
-                  <ReportFieldRow
-                    label="Other Exp"
-                    value={val(reportData.expense.otherExp)}
-                    labelWidthClass="w-24 sm:w-28"
-                    inputWidthClass="w-28 sm:w-32"
-                    accentColor="rose"
-                    valueColorClass="text-rose-950 font-medium"
-                  />
-                </ReportSectionGroup>
+                  <ReportSectionGroup
+                    title="Wholse Sales"
+                    titleColorClass="text-sky-950 border-sky-900/25"
+                  >
+                    <ReportFieldRow
+                      label="Cash"
+                      value={val(reportData.wholeSaleSales.cash)}
+                      alignRight
+                      labelWidthClass="w-24"
+                      inputWidthClass="w-28 sm:w-32"
+                      accentColor="sky"
+                      valueColorClass="text-sky-950 font-medium"
+                    />
+                    <ReportFieldRow
+                      label="Bank"
+                      value={val(reportData.wholeSaleSales.bank)}
+                      alignRight
+                      labelWidthClass="w-24"
+                      inputWidthClass="w-28 sm:w-32"
+                      accentColor="sky"
+                      valueColorClass="text-sky-950 font-medium"
+                    />
+                  </ReportSectionGroup>
 
-                <ReportSectionGroup
-                  title="Rent"
-                  titleColorClass="text-indigo-950 border-indigo-900/25"
-                >
-                  <ReportFieldRow
-                    label="Cash"
-                    value={val(reportData.rent.cash)}
-                    labelWidthClass="w-24 sm:w-28"
-                    inputWidthClass="w-28 sm:w-32"
-                    accentColor="indigo"
-                    valueColorClass="text-indigo-950 font-medium"
-                  />
-                  <ReportFieldRow
-                    label="Bank"
-                    value={val(reportData.rent.bank)}
-                    labelWidthClass="w-24 sm:w-28"
-                    inputWidthClass="w-28 sm:w-32"
-                    accentColor="indigo"
-                    valueColorClass="text-indigo-950 font-medium"
-                  />
-                </ReportSectionGroup>
+                  <ReportSectionGroup
+                    title="Retail Sales"
+                    titleColorClass="text-sky-950 border-sky-900/25"
+                  >
+                    <ReportFieldRow
+                      label="Cash"
+                      value={val(reportData.retailSales.cash)}
+                      alignRight
+                      labelWidthClass="w-24"
+                      inputWidthClass="w-28 sm:w-32"
+                      accentColor="sky"
+                      valueColorClass="text-sky-950 font-medium"
+                    />
+                    <ReportFieldRow
+                      label="Bank"
+                      value={val(reportData.retailSales.bank)}
+                      alignRight
+                      labelWidthClass="w-24"
+                      inputWidthClass="w-28 sm:w-32"
+                      accentColor="sky"
+                      valueColorClass="text-sky-950 font-medium"
+                    />
+                  </ReportSectionGroup>
+
+                  <ReportSectionGroup
+                    title="Credit Sales"
+                    titleColorClass="text-sky-950 border-sky-900/25"
+                  >
+                    <ReportFieldRow
+                      label="Cash"
+                      value={val(reportData.creditSales.cash)}
+                      alignRight
+                      labelWidthClass="w-24"
+                      inputWidthClass="w-28 sm:w-32"
+                      accentColor="sky"
+                      valueColorClass="text-sky-950 font-medium"
+                    />
+                  </ReportSectionGroup>
+
+                  <ReportSectionGroup
+                    title="Goods Return"
+                    titleColorClass="text-amber-950 border-amber-900/25"
+                  >
+                    <ReportFieldRow
+                      label="Cash"
+                      value={val(reportData.goodsReturn.cash)}
+                      labelWidthClass="w-24"
+                      inputWidthClass="w-28 sm:w-32"
+                      accentColor="rose"
+                      valueColorClass="text-amber-950 font-medium"
+                    />
+                  </ReportSectionGroup>
+                </div>
+
+                {/* Column 2 */}
+                <div className="space-y-3.5">
+                  <ReportSectionGroup
+                    title="Payments Out"
+                    titleColorClass="text-rose-950 border-rose-900/25"
+                  >
+                    <ReportFieldRow
+                      label="Cash"
+                      value={val(reportData.cashPaymentsOut.cash)}
+                      labelWidthClass="w-24 sm:w-28"
+                      inputWidthClass="w-28 sm:w-32"
+                      accentColor="rose"
+                      valueColorClass="text-rose-950 font-medium"
+                    />
+                    <ReportFieldRow
+                      label="Bank"
+                      value={val(reportData.cashPaymentsOut.bank)}
+                      labelWidthClass="w-24 sm:w-28"
+                      inputWidthClass="w-28 sm:w-32"
+                      accentColor="rose"
+                      valueColorClass="text-rose-950 font-medium"
+                    />
+                    <ReportFieldRow
+                      label="Making"
+                      value={val(reportData.cashPaymentsOut.making)}
+                      labelWidthClass="w-24 sm:w-28"
+                      inputWidthClass="w-28 sm:w-32"
+                      accentColor="rose"
+                      valueColorClass="text-rose-950 font-medium"
+                    />
+                    <ReportFieldRow
+                      label="Cash Purchase"
+                      value={val(reportData.cashPaymentsOut.cashPurchase)}
+                      labelWidthClass="w-24 sm:w-28"
+                      inputWidthClass="w-28 sm:w-32"
+                      accentColor="rose"
+                      valueColorClass="text-rose-950 font-medium"
+                    />
+                    <ReportFieldRow
+                      label="Cash Deposit"
+                      value={val(reportData.cashDeposit.cash)}
+                      labelWidthClass="w-24 sm:w-28"
+                      inputWidthClass="w-28 sm:w-32"
+                      accentColor="rose"
+                      valueColorClass="text-rose-950 font-medium"
+                    />
+                  </ReportSectionGroup>
+
+                  <ReportSectionGroup
+                    title="Expense"
+                    titleColorClass="text-rose-950 border-rose-900/25"
+                  >
+                    <ReportFieldRow
+                      label="General Exp"
+                      value={val(reportData.expense.generalExp)}
+                      labelWidthClass="w-24 sm:w-28"
+                      inputWidthClass="w-28 sm:w-32"
+                      accentColor="rose"
+                      valueColorClass="text-rose-950 font-medium"
+                    />
+                    <ReportFieldRow
+                      label="Parcel Exp"
+                      value={val(reportData.expense.parcelExp)}
+                      labelWidthClass="w-24 sm:w-28"
+                      inputWidthClass="w-28 sm:w-32"
+                      accentColor="rose"
+                      valueColorClass="text-rose-950 font-medium"
+                    />
+                    <ReportFieldRow
+                      label="GST"
+                      value={val(reportData.expense.gst)}
+                      labelWidthClass="w-24 sm:w-28"
+                      inputWidthClass="w-28 sm:w-32"
+                      accentColor="rose"
+                      valueColorClass="text-rose-950 font-medium"
+                    />
+                    <ReportFieldRow
+                      label="Employee Exp"
+                      value={val(reportData.expense.employeeExp)}
+                      labelWidthClass="w-24 sm:w-28"
+                      inputWidthClass="w-28 sm:w-32"
+                      accentColor="rose"
+                      valueColorClass="text-rose-950 font-medium"
+                    />
+                    <ReportFieldRow
+                      label="Other Exp"
+                      value={val(reportData.expense.otherExp)}
+                      labelWidthClass="w-24 sm:w-28"
+                      inputWidthClass="w-28 sm:w-32"
+                      accentColor="rose"
+                      valueColorClass="text-rose-950 font-medium"
+                    />
+                  </ReportSectionGroup>
+
+                  <ReportSectionGroup
+                    title="Rent"
+                    titleColorClass="text-indigo-950 border-indigo-900/25"
+                  >
+                    <ReportFieldRow
+                      label="Cash"
+                      value={val(reportData.rent.cash)}
+                      labelWidthClass="w-24 sm:w-28"
+                      inputWidthClass="w-28 sm:w-32"
+                      accentColor="indigo"
+                      valueColorClass="text-indigo-950 font-medium"
+                    />
+                    <ReportFieldRow
+                      label="Bank"
+                      value={val(reportData.rent.bank)}
+                      labelWidthClass="w-24 sm:w-28"
+                      inputWidthClass="w-28 sm:w-32"
+                      accentColor="indigo"
+                      valueColorClass="text-indigo-950 font-medium"
+                    />
+                  </ReportSectionGroup>
+                </div>
+
+                {/* Column 3 */}
+                <div className="space-y-5">
+                  <ReportSectionGroup
+                    title="Owners"
+                    titleColorClass="text-indigo-950 border-indigo-900/25"
+                  >
+                    <ReportFieldRow
+                      label="SL Reddy"
+                      value={val(reportData.owners.slr)}
+                      labelWidthClass="w-20"
+                      inputWidthClass="w-28 sm:w-32"
+                      accentColor="indigo"
+                      valueColorClass="text-indigo-950 font-medium"
+                    />
+                    <ReportFieldRow
+                      label="SS Reddy"
+                      value={val(reportData.owners.ssr)}
+                      labelWidthClass="w-20"
+                      inputWidthClass="w-28 sm:w-32"
+                      accentColor="indigo"
+                      valueColorClass="text-indigo-950 font-medium"
+                    />
+                  </ReportSectionGroup>
+
+                  <ReportSectionGroup
+                    title="Online Payments"
+                    titleColorClass="text-indigo-950 border-indigo-900/25"
+                  >
+                    {STAFF_KEYS.map((staffKey, index) => {
+                      const staffItem = reportData.onlinePayments[staffKey];
+                      const label =
+                        staffItem?.label?.trim() || `STAFF ${index + 1}`;
+                      return (
+                        <ReportFieldRow
+                          key={staffKey}
+                          label={label}
+                          value={val(staffItem?.value)}
+                          labelWidthClass="w-20"
+                          inputWidthClass="w-28 sm:w-32"
+                          accentColor="indigo"
+                          valueColorClass="text-indigo-950 font-medium"
+                        />
+                      );
+                    })}
+                  </ReportSectionGroup>
+                </div>
               </div>
+            )}
 
-              {/* Column 3 */}
-              <div className="space-y-5">
-                <ReportSectionGroup
-                  title="Owners"
-                  titleColorClass="text-indigo-950 border-indigo-900/25"
-                >
-                  <ReportFieldRow
-                    label="SL Reddy"
-                    value={val(reportData.owners.slr)}
-                    labelWidthClass="w-20"
-                    inputWidthClass="w-28 sm:w-32"
-                    accentColor="indigo"
-                    valueColorClass="text-indigo-950 font-medium"
-                  />
-                  <ReportFieldRow
-                    label="SS Reddy"
-                    value={val(reportData.owners.ssr)}
-                    labelWidthClass="w-20"
-                    inputWidthClass="w-28 sm:w-32"
-                    accentColor="indigo"
-                    valueColorClass="text-indigo-950 font-medium"
-                  />
-                </ReportSectionGroup>
-
-                <ReportSectionGroup
-                  title="Online Payments"
-                  titleColorClass="text-indigo-950 border-indigo-900/25"
-                >
-                  {STAFF_KEYS.map((staffKey, index) => {
-                    const staffItem = reportData.onlinePayments[staffKey];
-                    const label =
-                      staffItem?.label?.trim() || `STAFF ${index + 1}`;
-                    return (
-                      <ReportFieldRow
-                        key={staffKey}
-                        label={label}
-                        value={val(staffItem?.value)}
-                        labelWidthClass="w-20"
-                        inputWidthClass="w-28 sm:w-32"
-                        accentColor="indigo"
-                        valueColorClass="text-indigo-950 font-medium"
-                      />
-                    );
-                  })}
-                </ReportSectionGroup>
-              </div>
-            </div>
-
-            {/* Day Calculations Below Daily EntrySheet (Included in Print) */}
+            {/* Day Calculations Below Report (Included in Print) */}
             <div
               id="printable-day-calculations"
               className="mt-4 space-y-3 rounded-xs border border-slate-500/80 bg-[#889494]/90 p-4 text-slate-950 shadow-md"

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 const DENOMINATIONS = [500, 200, 100, 50, 20, 10];
 const MAX_COUNT = 9999;
@@ -12,18 +12,96 @@ const EMPTY_COUNTS = {
   10: "",
 };
 
+function getDateKeyInTimeZone(dateInput = new Date(), timeZone = "Asia/Kolkata") {
+  const dt = dateInput instanceof Date ? dateInput : new Date(dateInput);
+  if (Number.isNaN(dt.getTime())) return "";
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(dt);
+    const year = parts.find((p) => p.type === "year")?.value;
+    const month = parts.find((p) => p.type === "month")?.value;
+    const day = parts.find((p) => p.type === "day")?.value;
+    if (year && month && day) return `${year}-${month}-${day}`;
+  } catch {
+    // Fallback to local clock
+  }
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, "0");
+  const d = String(dt.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function normalizeDateKey(val, timeZone = "Asia/Kolkata") {
+  if (!val) return "";
+  if (typeof val === "string") {
+    const match = val.trim().match(/^(\d{4}-\d{2}-\d{2})/);
+    if (match) return match[1];
+  }
+  return getDateKeyInTimeZone(val, timeZone);
+}
+
+function getDayAge(todayKey, targetKey) {
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(todayKey || "") ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(targetKey || "")
+  ) {
+    return 0;
+  }
+  const [ty, tm, td] = todayKey.split("-").map(Number);
+  const [sy, sm, sd] = targetKey.split("-").map(Number);
+  return Math.floor(
+    (Date.UTC(ty, tm - 1, td) - Date.UTC(sy, sm - 1, sd)) / 86400000
+  );
+}
+
 export default function DenominationModal({
   isOpen,
   initialData,
   isReadOnly = false,
   allowUnlock = false,
+  entryDate = null,
+  editablePastDays = 2,
+  timeZone = "Asia/Kolkata",
   onClose,
   onSave,
 }) {
   const [counts, setCounts] = useState(EMPTY_COUNTS);
   const [isUnlocked, setIsUnlocked] = useState(false);
 
-  const effectiveReadOnly = isReadOnly && !isUnlocked;
+  const { baseReadOnly, isFutureDate, isOutsidePastWindow, isLateEditable, targetKey } =
+    useMemo(() => {
+      const todayKey = getDateKeyInTimeZone(new Date(), timeZone);
+      const normalizedTarget = entryDate
+        ? normalizeDateKey(entryDate, timeZone)
+        : "";
+      const dayAge =
+        todayKey && normalizedTarget
+          ? getDayAge(todayKey, normalizedTarget)
+          : 0;
+      const future = Boolean(
+        todayKey && normalizedTarget && normalizedTarget > todayKey
+      );
+      const past = Boolean(
+        todayKey && normalizedTarget && normalizedTarget < todayKey
+      );
+      const outsideWindow = past && dayAge > editablePastDays;
+      const lateEditable =
+        !isReadOnly && !future && !outsideWindow && past && dayAge <= editablePastDays;
+
+      return {
+        baseReadOnly: Boolean(isReadOnly || future || outsideWindow),
+        isFutureDate: future,
+        isOutsidePastWindow: outsideWindow,
+        isLateEditable: lateEditable,
+        targetKey: normalizedTarget,
+      };
+    }, [editablePastDays, entryDate, isReadOnly, timeZone]);
+
+  const effectiveReadOnly = baseReadOnly && !isUnlocked;
 
   useEffect(() => {
     if (!isOpen) return;
@@ -107,7 +185,11 @@ export default function DenominationModal({
             </h3>
             <p className="text-[11px] font-medium text-slate-800">
               Total: {grandTotal.toLocaleString("en-IN")}
-              {effectiveReadOnly ? " · Previous Day (Read-only)" : ""}
+              {effectiveReadOnly
+                ? " · Read-only"
+                : isLateEditable
+                  ? ` · Late Edit (${targetKey})`
+                  : ""}
             </p>
           </div>
           <button
@@ -123,11 +205,15 @@ export default function DenominationModal({
         {effectiveReadOnly && (
           <div className="flex items-center justify-between gap-2 border-b border-amber-800/30 bg-amber-100/90 px-4 py-1.5 text-[11px] font-semibold text-amber-950">
             <span>
-              {initialData?.isCarriedForward
-                ? "Carried-forward cash is read-only on previous days."
-                : "Previous day sheet is read-only."}
+              {isFutureDate
+                ? `Future date (${targetKey}) is read-only.`
+                : isOutsidePastWindow
+                  ? `Only today and last ${editablePastDays} days are editable.`
+                  : initialData?.isCarriedForward
+                    ? "Carried-forward cash is read-only on previous days."
+                    : "Previous day sheet is read-only."}
             </span>
-            {allowUnlock && (
+            {allowUnlock && !isFutureDate && !isOutsidePastWindow && (
               <button
                 type="button"
                 onClick={() => setIsUnlocked(true)}

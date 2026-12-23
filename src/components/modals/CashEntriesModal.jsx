@@ -44,6 +44,20 @@ function normalizeDateKey(val, timeZone = "Asia/Kolkata") {
   return getDateKeyInTimeZone(val, timeZone);
 }
 
+function getDayAge(todayKey, targetKey) {
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(todayKey || "") ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(targetKey || "")
+  ) {
+    return 0;
+  }
+  const [ty, tm, td] = todayKey.split("-").map(Number);
+  const [sy, sm, sd] = targetKey.split("-").map(Number);
+  return Math.floor(
+    (Date.UTC(ty, tm - 1, td) - Date.UTC(sy, sm - 1, sd)) / 86400000
+  );
+}
+
 export default function CashEntriesModal({
   isOpen,
   title = "Entries",
@@ -54,31 +68,57 @@ export default function CashEntriesModal({
   isReadOnly = false,
   isDayCompleted = false,
   entryDate = null,
+  editablePastDays = 2,
   timeZone = "Asia/Kolkata",
   lockReason = "",
 }) {
   const [rows, setRows] = useState([createRow(1)]);
 
-  const { isLocked, resolvedLockMessage } = useMemo(() => {
+  const { isLocked, isLateEditable, resolvedLockMessage } = useMemo(() => {
     const effectiveReadOnly = Boolean(readOnly || isReadOnly);
     const todayKey = getDateKeyInTimeZone(new Date(), timeZone);
     const targetKey = entryDate ? normalizeDateKey(entryDate, timeZone) : "";
+    const dayAge =
+      todayKey && targetKey ? getDayAge(todayKey, targetKey) : 0;
+    const isFutureDate = Boolean(todayKey && targetKey && targetKey > todayKey);
     const isPastDate = Boolean(todayKey && targetKey && targetKey < todayKey);
-    const locked = Boolean(effectiveReadOnly || isDayCompleted || isPastDate);
+    const isOutsidePastWindow = isPastDate && dayAge > editablePastDays;
+    const lateEditable =
+      !effectiveReadOnly &&
+      !isDayCompleted &&
+      isPastDate &&
+      dayAge <= editablePastDays;
+    const locked = Boolean(
+      effectiveReadOnly || isDayCompleted || isFutureDate || isOutsidePastWindow
+    );
 
     let message = lockReason;
     if (!message && locked) {
-      if (isPastDate) {
-        message = `Read-only: ${targetKey} is in the past and cannot be edited.`;
+      if (isFutureDate) {
+        message = `Read-only: ${targetKey} is a future date and cannot be edited.`;
+      } else if (isOutsidePastWindow) {
+        message = `Read-only: Only today and the last ${editablePastDays} days can be edited (${targetKey} is locked).`;
       } else if (isDayCompleted) {
         message = "Read-only: This day is completed and locked.";
       } else {
-        message = "Read-only mode enabled: previous day sheet.";
+        message = "Read-only mode enabled.";
       }
     }
 
-    return { isLocked: locked, resolvedLockMessage: message };
-  }, [entryDate, isDayCompleted, isReadOnly, lockReason, readOnly, timeZone]);
+    return {
+      isLocked: locked,
+      isLateEditable: lateEditable,
+      resolvedLockMessage: message,
+    };
+  }, [
+    editablePastDays,
+    entryDate,
+    isDayCompleted,
+    isReadOnly,
+    lockReason,
+    readOnly,
+    timeZone,
+  ]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -159,6 +199,11 @@ export default function CashEntriesModal({
                   Read Only
                 </span>
               )}
+              {!isLocked && isLateEditable && (
+                <span className="rounded-xs border border-sky-700/50 bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-sky-900">
+                  Late Edit
+                </span>
+              )}
             </div>
             <p className="text-[12px] font-semibold text-slate-900">
               Total: {totalAmount.toLocaleString("en-IN")}
@@ -176,6 +221,13 @@ export default function CashEntriesModal({
         {isLocked && (
           <div className="border-b border-amber-700/30 bg-amber-100/90 px-4 py-2 text-[12px] font-semibold text-amber-950">
             {resolvedLockMessage}
+          </div>
+        )}
+
+        {!isLocked && isLateEditable && (
+          <div className="border-b border-sky-700/30 bg-sky-100/90 px-4 py-2 text-[12px] font-semibold text-sky-950">
+            Editing past date ({normalizeDateKey(entryDate, timeZone)}) within
+            the last {editablePastDays} days window.
           </div>
         )}
 

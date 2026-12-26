@@ -9,7 +9,7 @@ const API_BASE_URL =
   import.meta.env.VITE_API_URL || "http://localhost:3000/api";
 
 const STAFF_KEYS = ["staff1", "staff2", "staff3", "staff4", "staff5"];
-const EDITABLE_PAST_DAYS = 2;
+const EDITABLE_PAST_DAYS = 5;
 const BUSINESS_TIME_ZONE = "Asia/Kolkata";
 
 const SHEET_SECTIONS = [
